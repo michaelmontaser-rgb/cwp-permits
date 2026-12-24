@@ -6,11 +6,6 @@
 <title>نظام تصاريح العمل CWP</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>
-  if (!window.supabase) {
-    document.write('<script src="https://unpkg.com/@supabase/supabase-js@2"><\/script>');
-  }
-</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <style>
   body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
@@ -27,18 +22,6 @@ const SUPABASE_URL = "https://pbykfvwzymfmddpvnhui.supabase.co";
 const SUPABASE_KEY = "sb_publishable_Za023458llOgXu5ZZibA-Q_RhOSzZYW";
 
 let supabase = null;
-let sbInitError = "";
-
-try {
-  if (!window.supabase) {
-    sbInitError = "مكتبة سوبابيز لم تتحمل من الإنترنت";
-  } else {
-    supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-  }
-} catch (e) {
-  sbInitError = "خطأ في تهيئة الاتصال: " + e.message;
-  console.error(e);
-}
 
 const ROLE_NAMES = {
   admin: "مدير النظام",
@@ -101,9 +84,16 @@ let croppedBlob = null;
 let cropperImage = null;
 let cropRect = { x: 0.2, y: 0.2, w: 0.6, h: 0.6 };
 let pendingAction = null;
+
+function initSupabase() {
+  if (window.supabase && typeof window.supabase.createClient === "function") {
+    supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    return true;
+  }
+  return false;
+}
 </script>
 
-<!-- شاشة الدخول -->
 <div id="loginScreen" class="min-h-screen flex items-center justify-center p-4">
   <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-md">
     <h1 class="text-2xl font-bold text-center text-emerald-700 mb-2">نظام تصاريح العمل</h1>
@@ -123,7 +113,6 @@ let pendingAction = null;
   </div>
 </div>
 
-<!-- شاشة التطبيق -->
 <div id="appScreen" class="hidden">
   <header class="bg-emerald-700 text-white p-4 shadow no-print">
     <div class="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-2">
@@ -149,7 +138,6 @@ let pendingAction = null;
   </main>
 </div>
 
-<!-- نافذة إنشاء تصريح -->
 <div id="createModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 overflow-y-auto">
   <div class="bg-white rounded-xl p-6 w-full max-w-lg space-y-3 my-8">
     <h2 class="text-xl font-bold text-emerald-700">إنشاء تصريح عمل جديد</h2>
@@ -186,7 +174,6 @@ let pendingAction = null;
   </div>
 </div>
 
-<!-- نافذة قص الإمضاء -->
 <div id="cropModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50">
   <div class="bg-white rounded-xl p-4 w-full max-w-md space-y-3">
     <h3 class="font-bold text-lg">قص صورة الإمضاء من الورقة</h3>
@@ -201,7 +188,6 @@ let pendingAction = null;
   </div>
 </div>
 
-<!-- نافذة عرض وتقرير التصريح -->
 <div id="printModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50 overflow-y-auto">
   <div class="bg-white rounded-xl p-6 w-full max-w-3xl my-8">
     <div class="flex flex-wrap justify-between items-center gap-2 mb-4 no-print">
@@ -221,18 +207,13 @@ let pendingAction = null;
 async function doLogin() {
   const err = document.getElementById("loginError");
   err.classList.add("hidden");
-
   try {
-    if (!supabase) {
-      throw new Error(sbInitError || "فشل الاتصال بقاعدة البيانات: مكتبة سوبابيز غير محملة");
-    }
+    if (!supabase) initSupabase();
+    if (!supabase) throw new Error("فشل تحميل مكتبة سوبابيز، حدث الصفحة وجرب تاني");
 
     const username = document.getElementById("loginUsername").value.trim();
     const password = document.getElementById("loginPassword").value.trim();
-
-    if (!username || !password) {
-      throw new Error("اكتب اسم المستخدم وكلمة المرور");
-    }
+    if (!username || !password) throw new Error("اكتب اسم المستخدم وكلمة المرور");
 
     const { data, error } = await supabase
       .from("profiles")
@@ -241,13 +222,8 @@ async function doLogin() {
       .eq("password", password)
       .maybeSingle();
 
-    if (error) {
-      throw new Error("خطأ من قاعدة البيانات: " + error.message);
-    }
-
-    if (!data) {
-      throw new Error("اسم المستخدم أو كلمة المرور غير صحيحة");
-    }
+    if (error) throw new Error("خطأ قاعدة البيانات: " + error.message);
+    if (!data) throw new Error("اسم المستخدم أو كلمة المرور غير صحيحة");
 
     currentUser = data;
     localStorage.setItem("cwp_user", JSON.stringify(currentUser));
@@ -269,7 +245,7 @@ function logout() {
 async function initApp() {
   document.getElementById("loginScreen").classList.add("hidden");
   document.getElementById("appScreen").classList.remove("hidden");
-  document.getElementById("userInfo").textContent = `${currentUser.full_name} - ${ROLE_NAMES[currentUser.role] || currentUser.role}`;
+  document.getElementById("userInfo").textContent = currentUser.full_name + " - " + (ROLE_NAMES[currentUser.role] || currentUser.role);
 
   const btnCreate = document.getElementById("btnCreatePermit");
   if (currentUser.role === "safety_engineer" || currentUser.role === "admin") {
@@ -285,11 +261,8 @@ async function initApp() {
 function renderTeamBanner() {
   const banner = document.getElementById("teamInstructionsBanner");
   if (currentUser.role === "technician" && currentUser.team && TEAM_INSTRUCTIONS[currentUser.team]) {
-    const list = TEAM_INSTRUCTIONS[currentUser.team].map((line, idx) => `<li>${idx + 1}. ${line}</li>`).join("");
-    banner.innerHTML = `
-      <h3 class="font-bold text-amber-900 mb-2">تعليمات السلامة الثابتة الخاصة بـ ${TEAM_NAMES[currentUser.team] || currentUser.team}</h3>
-      <ul class="text-sm text-amber-950 space-y-1 list-none">${list}</ul>
-    `;
+    const list = TEAM_INSTRUCTIONS[currentUser.team].map((line, idx) => "<li>" + (idx + 1) + ". " + line + "</li>").join("");
+    banner.innerHTML = "<h3 class='font-bold text-amber-900 mb-2'>تعليمات السلامة الثابتة الخاصة بـ " + (TEAM_NAMES[currentUser.team] || currentUser.team) + "</h3><ul class='text-sm text-amber-950 space-y-1'>" + list + "</ul>";
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
@@ -298,7 +271,9 @@ function renderTeamBanner() {
 
 async function refreshData() {
   try {
+    if (!supabase) initSupabase();
     if (!supabase) throw new Error("لا يوجد اتصال بقاعدة البيانات");
+
     const [pRes, wRes, aRes, cRes, uRes] = await Promise.all([
       supabase.from("permits").select("*").order("id", { ascending: false }),
       supabase.from("permit_workers").select("*"),
@@ -306,6 +281,7 @@ async function refreshData() {
       supabase.from("permit_closures").select("*"),
       supabase.from("profiles").select("*")
     ]);
+
     if (pRes.error) throw pRes.error;
     permits = pRes.data || [];
     workers = wRes.data || [];
@@ -322,7 +298,7 @@ function renderPermits() {
   const container = document.getElementById("permitsList");
   container.innerHTML = "";
   if (!permits.length) {
-    container.innerHTML = `<div class="bg-white p-6 rounded-xl text-center text-slate-500">لا توجد تصاريح حتى الآن</div>`;
+    container.innerHTML = "<div class='bg-white p-6 rounded-xl text-center text-slate-500'>لا توجد تصاريح حتى الآن</div>";
     return;
   }
 
@@ -330,7 +306,6 @@ function renderPermits() {
     const pWorkers = workers.filter(w => w.permit_id === p.id);
     const canAct = canUserActOnPermit(p);
     const canClose = (currentUser.role === "safety_engineer" || currentUser.role === "admin") && p.status === "active";
-
     const myPendingWork = pWorkers.filter(w => w.team === currentUser.team && !w.safety_conditions_accepted);
     const canTechApprove = currentUser.role === "technician" && p.status === "active" && myPendingWork.length > 0;
 
@@ -378,7 +353,7 @@ function showCreateModal() {
   const box = document.getElementById("techCheckboxes");
   box.innerHTML = "";
   profilesList.filter(u => u.role === "technician").forEach(t => {
-    box.innerHTML += `<label class="flex items-center gap-2 text-sm"><input type="checkbox" value="${t.id}" data-name="${t.full_name}" data-team="${t.team}" class="tech-cb"> ${t.full_name} (${TEAM_NAMES[t.team] || t.team})</label>`;
+    box.innerHTML += "<label class='flex items-center gap-2 text-sm'><input type='checkbox' value='" + t.id + "' data-name='" + t.full_name + "' data-team='" + t.team + "' class='tech-cb'> " + t.full_name + " (" + (TEAM_NAMES[t.team] || t.team) + ")</label>";
   });
   document.getElementById("createModal").classList.remove("hidden");
   document.getElementById("createModal").classList.add("flex");
@@ -522,7 +497,7 @@ async function confirmCrop() {
 }
 
 async function uploadSignatureBlob(blob) {
-  const fileName = `sig_${Date.now()}_${Math.random().toString(36).slice(2)}.png`;
+  const fileName = "sig_" + Date.now() + "_" + Math.random().toString(36).slice(2) + ".png";
   const { error } = await supabase.storage.from("signatures").upload(fileName, blob, { contentType: "image/png" });
   if (error) throw error;
   const { data } = supabase.storage.from("signatures").getPublicUrl(fileName);
@@ -570,8 +545,8 @@ async function openApproveDialog(permitId) {
 
 async function openTechApprove(permitId) {
   const team = currentUser.team;
-  const rules = (TEAM_INSTRUCTIONS[team] || []).map((r, i) => `${i + 1}. ${r}`).join("\n");
-  const confirmMsg = `تعليمات السلامة الثابتة الخاصة بـ ${TEAM_NAMES[team] || team}:\n\n${rules}\n\nهل توافق على الالتزام بهذه التعليمات وتوقع بالإمضاء؟`;
+  const rules = (TEAM_INSTRUCTIONS[team] || []).map((r, i) => (i + 1) + ". " + r).join("\n");
+  const confirmMsg = "تعليمات السلامة الثابتة الخاصة بـ " + (TEAM_NAMES[team] || team) + ":\n\n" + rules + "\n\nهل توافق على الالتزام بهذه التعليمات وتوقع بالإمضاء؟";
   if (!confirm(confirmMsg)) return;
 
   startSignatureCrop(async (blob) => {
@@ -663,86 +638,4 @@ function buildReportHTML(permitId) {
               <tr>
                 <td class="border p-1">${w.worker_name}</td>
                 <td class="border p-1">${TEAM_NAMES[w.team] || w.team}</td>
-                <td class="border p-1">${w.safety_conditions_accepted ? "وافق" : "بانتظار"}</td>
-                <td class="border p-1">${w.signature_url ? `<img src="${w.signature_url}" class="h-10 mx-auto" />` : "-"}</td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-      </div>
-      <div>
-        <h3 class="font-bold border-b pb-1 mb-2">إغلاق التصريح والخروج</h3>
-        ${pClosures.length ? pClosures.map(c => `
-          <div class="border rounded p-2 flex justify-between items-center text-sm">
-            <div>
-              <div><strong>${c.approver_name}</strong></div>
-              <div>تعليمات الخروج: ${c.closure_instructions}</div>
-              <div class="text-xs text-slate-500">الوقت: ${new Date(c.signed_at).toLocaleString("ar-EG")}</div>
-            </div>
-            ${c.signature_url ? `<img src="${c.signature_url}" class="h-14 border rounded" />` : ""}
-          </div>
-        `).join("") : "<p class='text-sm text-slate-500'>لم يتم الإغلاق بعد</p>"}
-      </div>
-    </div>
-  `;
-}
-
-function openPrintView(permitId) {
-  document.getElementById("printContent").innerHTML = buildReportHTML(permitId);
-  document.getElementById("printModal").classList.remove("hidden");
-  document.getElementById("printModal").classList.add("flex");
-}
-
-function closePrintModal() {
-  document.getElementById("printModal").classList.add("hidden");
-  document.getElementById("printModal").classList.remove("flex");
-}
-
-function downloadPDF() {
-  const el = document.getElementById("reportDoc");
-  if (!el) return;
-  if (typeof html2pdf === "undefined") {
-    alert("مكتبة تحويل PDF لم تتحمل، استخدم زر الطباعة أو تنزيل Word");
-    return;
-  }
-  const opt = {
-    margin: 0.5,
-    filename: "permit-report.pdf",
-    image: { type: 'jpeg', quality: 0.98 },
-    html2canvas: { scale: 2, useCORS: true },
-    jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
-  };
-  html2pdf().set(opt).from(el).save();
-}
-
-function downloadWord() {
-  const el = document.getElementById("reportDoc");
-  if (!el) return;
-  const html = `
-    <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40' dir='rtl'>
-    <head><meta charset='utf-8'><title>Permit Report</title></head>
-    <body>${el.outerHTML}</body></html>
-  `;
-  const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'permit-report.doc';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-if (currentUser) {
-  initApp().catch(e => {
-    console.error(e);
-    localStorage.removeItem("cwp_user");
-    currentUser = null;
-    document.getElementById("appScreen").classList.add("hidden");
-    document.getElementById("loginScreen").classList.remove("hidden");
-  });
-}
-</script>
-</body>
-</html>
+                <
