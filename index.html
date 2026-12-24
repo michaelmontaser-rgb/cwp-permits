@@ -6,6 +6,11 @@
 <title>نظام تصاريح العمل CWP</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  if (!window.supabase) {
+    document.write('<script src="https://unpkg.com/@supabase/supabase-js@2"><\/script>');
+  }
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <style>
   body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
@@ -20,7 +25,20 @@
 <script>
 const SUPABASE_URL = "https://pbykfvwzymfmddpvnhui.supabase.co";
 const SUPABASE_KEY = "sb_publishable_Za023458llOgXu5ZZibA-Q_RhOSzZYW";
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let supabase = null;
+let sbInitError = "";
+
+try {
+  if (!window.supabase) {
+    sbInitError = "مكتبة سوبابيز لم تتحمل من الإنترنت";
+  } else {
+    supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  }
+} catch (e) {
+  sbInitError = "خطأ في تهيئة الاتصال: " + e.message;
+  console.error(e);
+}
 
 const ROLE_NAMES = {
   admin: "مدير النظام",
@@ -99,8 +117,8 @@ let pendingAction = null;
         <label class="block text-sm font-semibold mb-1">كلمة المرور</label>
         <input id="loginPassword" type="password" class="w-full border rounded-lg p-2.5" placeholder="123456" />
       </div>
-      <button onclick="doLogin()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg">دخول</button>
-      <p id="loginError" class="text-red-600 text-sm text-center hidden"></p>
+      <button type="button" onclick="doLogin()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg">دخول</button>
+      <p id="loginError" class="text-red-600 text-sm text-center hidden bg-red-50 border border-red-200 rounded p-2"></p>
     </div>
   </div>
 </div>
@@ -114,8 +132,8 @@ let pendingAction = null;
         <p id="userInfo" class="text-xs text-emerald-100"></p>
       </div>
       <div class="flex gap-2">
-        <button onclick="refreshData()" class="bg-emerald-600 px-3 py-1.5 rounded text-sm">تحديث</button>
-        <button onclick="logout()" class="bg-red-600 px-3 py-1.5 rounded text-sm">خروج</button>
+        <button type="button" onclick="refreshData()" class="bg-emerald-600 px-3 py-1.5 rounded text-sm">تحديث</button>
+        <button type="button" onclick="logout()" class="bg-red-600 px-3 py-1.5 rounded text-sm">خروج</button>
       </div>
     </div>
   </header>
@@ -124,7 +142,7 @@ let pendingAction = null;
     <div id="teamInstructionsBanner" class="hidden bg-amber-50 border-r-4 border-amber-500 p-4 rounded-xl"></div>
 
     <div class="flex flex-wrap gap-2 no-print">
-      <button onclick="showCreateModal()" id="btnCreatePermit" class="bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold">إنشاء تصريح جديد</button>
+      <button type="button" onclick="showCreateModal()" id="btnCreatePermit" class="bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold">إنشاء تصريح جديد</button>
     </div>
 
     <div id="permitsList" class="space-y-4"></div>
@@ -158,12 +176,12 @@ let pendingAction = null;
       <textarea id="newSafetyInstructions" class="w-full border rounded p-2" rows="2"></textarea>
     </div>
     <div>
-      <label class="block text-sm font-semibold mb-1">الفنيون المكلفون (اختر الفنيين)</label>
+      <label class="block text-sm font-semibold mb-1">الفنيون المكلفون</label>
       <div id="techCheckboxes" class="border rounded p-2 max-h-32 overflow-y-auto space-y-1"></div>
     </div>
     <div class="flex justify-end gap-2 pt-2">
-      <button onclick="closeCreateModal()" class="bg-slate-300 px-4 py-2 rounded">إلغاء</button>
-      <button onclick="submitNewPermit()" class="bg-emerald-600 text-white px-4 py-2 rounded font-bold">حفظ التصريح</button>
+      <button type="button" onclick="closeCreateModal()" class="bg-slate-300 px-4 py-2 rounded">إلغاء</button>
+      <button type="button" onclick="submitNewPermit()" class="bg-emerald-600 text-white px-4 py-2 rounded font-bold">حفظ التصريح</button>
     </div>
   </div>
 </div>
@@ -177,8 +195,8 @@ let pendingAction = null;
       <canvas id="cropCanvas" width="400" height="300" class="max-w-full"></canvas>
     </div>
     <div class="flex justify-end gap-2">
-      <button onclick="closeCropModal()" class="bg-slate-300 px-4 py-2 rounded">إلغاء</button>
-      <button onclick="confirmCrop()" class="bg-emerald-600 text-white px-4 py-2 rounded font-bold">اعتماد الإمضاء</button>
+      <button type="button" onclick="closeCropModal()" class="bg-slate-300 px-4 py-2 rounded">إلغاء</button>
+      <button type="button" onclick="confirmCrop()" class="bg-emerald-600 text-white px-4 py-2 rounded font-bold">اعتماد الإمضاء</button>
     </div>
   </div>
 </div>
@@ -189,10 +207,10 @@ let pendingAction = null;
     <div class="flex flex-wrap justify-between items-center gap-2 mb-4 no-print">
       <h3 class="font-bold text-lg">معاينة التصريح والتقرير</h3>
       <div class="flex flex-wrap gap-2">
-        <button onclick="downloadPDF()" class="bg-red-600 text-white px-3 py-2 rounded font-bold text-sm">تنزيل PDF مباشر</button>
-        <button onclick="downloadWord()" class="bg-blue-600 text-white px-3 py-2 rounded font-bold text-sm">تنزيل Word مباشر</button>
-        <button onclick="window.print()" class="bg-slate-600 text-white px-3 py-2 rounded text-sm">طباعة</button>
-        <button onclick="closePrintModal()" class="bg-slate-300 px-3 py-2 rounded text-sm">إغلاق</button>
+        <button type="button" onclick="downloadPDF()" class="bg-red-600 text-white px-3 py-2 rounded font-bold text-sm">تنزيل PDF مباشر</button>
+        <button type="button" onclick="downloadWord()" class="bg-blue-600 text-white px-3 py-2 rounded font-bold text-sm">تنزيل Word مباشر</button>
+        <button type="button" onclick="window.print()" class="bg-slate-600 text-white px-3 py-2 rounded text-sm">طباعة</button>
+        <button type="button" onclick="closePrintModal()" class="bg-slate-300 px-3 py-2 rounded text-sm">إغلاق</button>
       </div>
     </div>
     <div id="printContent" class="space-y-4"></div>
@@ -201,20 +219,44 @@ let pendingAction = null;
 
 <script>
 async function doLogin() {
-  const username = document.getElementById("loginUsername").value.trim();
-  const password = document.getElementById("loginPassword").value.trim();
   const err = document.getElementById("loginError");
   err.classList.add("hidden");
 
-  const { data, error } = await supabase.from("profiles").select("*").eq("username", username).eq("password", password).maybeSingle();
-  if (error || !data) {
-    err.textContent = "اسم المستخدم أو كلمة المرور غير صحيحة";
+  try {
+    if (!supabase) {
+      throw new Error(sbInitError || "فشل الاتصال بقاعدة البيانات: مكتبة سوبابيز غير محملة");
+    }
+
+    const username = document.getElementById("loginUsername").value.trim();
+    const password = document.getElementById("loginPassword").value.trim();
+
+    if (!username || !password) {
+      throw new Error("اكتب اسم المستخدم وكلمة المرور");
+    }
+
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("username", username)
+      .eq("password", password)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error("خطأ من قاعدة البيانات: " + error.message);
+    }
+
+    if (!data) {
+      throw new Error("اسم المستخدم أو كلمة المرور غير صحيحة");
+    }
+
+    currentUser = data;
+    localStorage.setItem("cwp_user", JSON.stringify(currentUser));
+    await initApp();
+  } catch (e) {
+    console.error(e);
+    err.textContent = e.message || "حدث خطأ غير متوقع";
     err.classList.remove("hidden");
-    return;
   }
-  currentUser = data;
-  localStorage.setItem("cwp_user", JSON.stringify(currentUser));
-  initApp();
 }
 
 function logout() {
@@ -255,19 +297,25 @@ function renderTeamBanner() {
 }
 
 async function refreshData() {
-  const [pRes, wRes, aRes, cRes, uRes] = await Promise.all([
-    supabase.from("permits").select("*").order("id", { ascending: false }),
-    supabase.from("permit_workers").select("*"),
-    supabase.from("permit_approvals").select("*").order("step_order", { ascending: true }),
-    supabase.from("permit_closures").select("*"),
-    supabase.from("profiles").select("*")
-  ]);
-  permits = pRes.data || [];
-  workers = wRes.data || [];
-  approvals = aRes.data || [];
-  closures = cRes.data || [];
-  profilesList = uRes.data || [];
-  renderPermits();
+  try {
+    if (!supabase) throw new Error("لا يوجد اتصال بقاعدة البيانات");
+    const [pRes, wRes, aRes, cRes, uRes] = await Promise.all([
+      supabase.from("permits").select("*").order("id", { ascending: false }),
+      supabase.from("permit_workers").select("*"),
+      supabase.from("permit_approvals").select("*").order("step_order", { ascending: true }),
+      supabase.from("permit_closures").select("*"),
+      supabase.from("profiles").select("*")
+    ]);
+    if (pRes.error) throw pRes.error;
+    permits = pRes.data || [];
+    workers = wRes.data || [];
+    approvals = aRes.data || [];
+    closures = cRes.data || [];
+    profilesList = uRes.data || [];
+    renderPermits();
+  } catch (e) {
+    alert("خطأ في تحميل البيانات: " + e.message);
+  }
 }
 
 function renderPermits() {
@@ -280,7 +328,6 @@ function renderPermits() {
 
   permits.forEach(p => {
     const pWorkers = workers.filter(w => w.permit_id === p.id);
-    const pApprovals = approvals.filter(a => a.permit_id === p.id);
     const canAct = canUserActOnPermit(p);
     const canClose = (currentUser.role === "safety_engineer" || currentUser.role === "admin") && p.status === "active";
 
@@ -300,10 +347,10 @@ function renderPermits() {
       <div class="text-xs text-slate-500">تعليمات التصريح العامة: ${p.safety_instructions || "-"}</div>
       <div class="text-xs text-slate-500">الفنيون المكلفون: ${pWorkers.map(w => w.worker_name + (w.safety_conditions_accepted ? " (وافق)" : " (بانتظار)")).join(" ، ") || "لا يوجد"}</div>
       <div class="flex flex-wrap gap-2 pt-2">
-        ${canAct ? `<button onclick="openApproveDialog(${p.id})" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm font-semibold">موافقة وإمضاء</button>` : ""}
-        ${canTechApprove ? `<button onclick="openTechApprove(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-semibold">قراءة تعليمات الفريق والموافقة بالإمضاء</button>` : ""}
-        ${canClose ? `<button onclick="openCloseDialog(${p.id})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-sm font-semibold">إغلاق التصريح وإمضاء الخروج</button>` : ""}
-        <button onclick="openPrintView(${p.id})" class="bg-slate-700 text-white px-3 py-1.5 rounded text-sm">معاينة وتنزيل التقرير</button>
+        ${canAct ? `<button type="button" onclick="openApproveDialog(${p.id})" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm font-semibold">موافقة وإمضاء</button>` : ""}
+        ${canTechApprove ? `<button type="button" onclick="openTechApprove(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-semibold">قراءة تعليمات الفريق والموافقة بالإمضاء</button>` : ""}
+        ${canClose ? `<button type="button" onclick="openCloseDialog(${p.id})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-sm font-semibold">إغلاق التصريح وإمضاء الخروج</button>` : ""}
+        <button type="button" onclick="openPrintView(${p.id})" class="bg-slate-700 text-white px-3 py-1.5 rounded text-sm">معاينة وتنزيل التقرير</button>
       </div>
     `;
     container.appendChild(div);
@@ -343,33 +390,37 @@ function closeCreateModal() {
 }
 
 async function submitNewPermit() {
-  const permit_no = document.getElementById("newPermitNo").value.trim();
-  const work_description = document.getElementById("newWorkDesc").value.trim();
-  const location = document.getElementById("newLocation").value.trim();
-  const work_type = document.getElementById("newWorkType").value.trim();
-  const safety_instructions = document.getElementById("newSafetyInstructions").value.trim();
+  try {
+    const permit_no = document.getElementById("newPermitNo").value.trim();
+    const work_description = document.getElementById("newWorkDesc").value.trim();
+    const location = document.getElementById("newLocation").value.trim();
+    const work_type = document.getElementById("newWorkType").value.trim();
+    const safety_instructions = document.getElementById("newSafetyInstructions").value.trim();
 
-  const { data: inserted, error } = await supabase.from("permits").insert([{
-    permit_no, work_description, location, work_type, safety_instructions,
-    status: "pending_mechanical_engineer",
-    created_by: currentUser.id
-  }]).select().single();
+    const { data: inserted, error } = await supabase.from("permits").insert([{
+      permit_no, work_description, location, work_type, safety_instructions,
+      status: "pending_mechanical_engineer",
+      created_by: currentUser.id
+    }]).select().single();
 
-  if (error) { alert("خطأ في الحفظ: " + error.message); return; }
+    if (error) throw error;
 
-  const cbs = Array.from(document.querySelectorAll(".tech-cb:checked"));
-  for (const cb of cbs) {
-    await supabase.from("permit_workers").insert([{
-      permit_id: inserted.id,
-      worker_id: Number(cb.value),
-      worker_name: cb.dataset.name,
-      team: cb.dataset.team,
-      safety_conditions_accepted: false
-    }]);
+    const cbs = Array.from(document.querySelectorAll(".tech-cb:checked"));
+    for (const cb of cbs) {
+      await supabase.from("permit_workers").insert([{
+        permit_id: inserted.id,
+        worker_id: Number(cb.value),
+        worker_name: cb.dataset.name,
+        team: cb.dataset.team,
+        safety_conditions_accepted: false
+      }]);
+    }
+
+    closeCreateModal();
+    await refreshData();
+  } catch (e) {
+    alert("خطأ في الحفظ: " + e.message);
   }
-
-  closeCreateModal();
-  await refreshData();
 }
 
 function startSignatureCrop(onDone) {
@@ -481,35 +532,39 @@ async function uploadSignatureBlob(blob) {
 async function openApproveDialog(permitId) {
   const comments = prompt("اكتب ملاحظاتك (اختياري):") || "";
   startSignatureCrop(async (blob) => {
-    const url = await uploadSignatureBlob(blob);
-    const permit = permits.find(p => p.id === permitId);
+    try {
+      const url = await uploadSignatureBlob(blob);
+      const permit = permits.find(p => p.id === permitId);
 
-    await supabase.from("permit_approvals").insert([{
-      permit_id: permitId,
-      step_order: 1,
-      role_required: currentUser.role,
-      approver_id: currentUser.id,
-      approver_name: currentUser.full_name,
-      decision: "approved",
-      comments,
-      signature_url: url,
-      signed_at: new Date().toISOString()
-    }]);
+      await supabase.from("permit_approvals").insert([{
+        permit_id: permitId,
+        step_order: 1,
+        role_required: currentUser.role,
+        approver_id: currentUser.id,
+        approver_name: currentUser.full_name,
+        decision: "approved",
+        comments,
+        signature_url: url,
+        signed_at: new Date().toISOString()
+      }]);
 
-    let newStatus = permit.status;
-    if (permit.status === "pending_mechanical_engineer") newStatus = "pending_electrical_engineer";
-    else if (permit.status === "pending_electrical_engineer") newStatus = "pending_supervisors";
-    else if (permit.status === "pending_supervisors") {
-      const supApprovals = approvals.filter(a => a.permit_id === permitId && (a.role_required === "mechanical_supervisor" || a.role_required === "electrical_supervisor"));
-      const hasMech = supApprovals.some(a => a.role_required === "mechanical_supervisor") || currentUser.role === "mechanical_supervisor";
-      const hasElec = supApprovals.some(a => a.role_required === "electrical_supervisor") || currentUser.role === "electrical_supervisor";
-      if (hasMech && hasElec) newStatus = "pending_final_safety";
-    } else if (permit.status === "pending_final_safety") {
-      newStatus = "active";
+      let newStatus = permit.status;
+      if (permit.status === "pending_mechanical_engineer") newStatus = "pending_electrical_engineer";
+      else if (permit.status === "pending_electrical_engineer") newStatus = "pending_supervisors";
+      else if (permit.status === "pending_supervisors") {
+        const supApprovals = approvals.filter(a => a.permit_id === permitId && (a.role_required === "mechanical_supervisor" || a.role_required === "electrical_supervisor"));
+        const hasMech = supApprovals.some(a => a.role_required === "mechanical_supervisor") || currentUser.role === "mechanical_supervisor";
+        const hasElec = supApprovals.some(a => a.role_required === "electrical_supervisor") || currentUser.role === "electrical_supervisor";
+        if (hasMech && hasElec) newStatus = "pending_final_safety";
+      } else if (permit.status === "pending_final_safety") {
+        newStatus = "active";
+      }
+
+      await supabase.from("permits").update({ status: newStatus }).eq("id", permitId);
+      await refreshData();
+    } catch (e) {
+      alert("خطأ في الموافقة: " + e.message);
     }
-
-    await supabase.from("permits").update({ status: newStatus }).eq("id", permitId);
-    await refreshData();
   });
 }
 
@@ -520,40 +575,48 @@ async function openTechApprove(permitId) {
   if (!confirm(confirmMsg)) return;
 
   startSignatureCrop(async (blob) => {
-    const url = await uploadSignatureBlob(blob);
-    const targetWorkers = workers.filter(w => w.permit_id === permitId && w.team === team && !w.safety_conditions_accepted);
-    for (const w of targetWorkers) {
-      await supabase.from("permit_workers").update({
-        safety_conditions_accepted: true,
-        signature_url: url,
-        accepted_at: new Date().toISOString()
-      }).eq("id", w.id);
+    try {
+      const url = await uploadSignatureBlob(blob);
+      const targetWorkers = workers.filter(w => w.permit_id === permitId && w.team === team && !w.safety_conditions_accepted);
+      for (const w of targetWorkers) {
+        await supabase.from("permit_workers").update({
+          safety_conditions_accepted: true,
+          signature_url: url,
+          accepted_at: new Date().toISOString()
+        }).eq("id", w.id);
+      }
+      await refreshData();
+    } catch (e) {
+      alert("خطأ في موافقة الفني: " + e.message);
     }
-    await refreshData();
   });
 }
 
 async function openCloseDialog(permitId) {
   const instructions = prompt("اكتب تعليمات السلامة عند الخروج أو انتهاء العمل:") || "تم إنهاء العمل وتأمين الموقع";
   startSignatureCrop(async (blob) => {
-    const url = await uploadSignatureBlob(blob);
-    await supabase.from("permit_closures").insert([{
-      permit_id: permitId,
-      closure_instructions: instructions,
-      decision: "approved",
-      approver_id: currentUser.id,
-      approver_name: currentUser.full_name,
-      signature_url: url,
-      signed_at: new Date().toISOString()
-    }]);
-    await supabase.from("permits").update({
-      status: "closed",
-      closure_safety_instructions: instructions,
-      exit_signature_url: url,
-      exit_signed_by: currentUser.id,
-      exit_signed_at: new Date().toISOString()
-    }).eq("id", permitId);
-    await refreshData();
+    try {
+      const url = await uploadSignatureBlob(blob);
+      await supabase.from("permit_closures").insert([{
+        permit_id: permitId,
+        closure_instructions: instructions,
+        decision: "approved",
+        approver_id: currentUser.id,
+        approver_name: currentUser.full_name,
+        signature_url: url,
+        signed_at: new Date().toISOString()
+      }]);
+      await supabase.from("permits").update({
+        status: "closed",
+        closure_safety_instructions: instructions,
+        exit_signature_url: url,
+        exit_signed_by: currentUser.id,
+        exit_signed_at: new Date().toISOString()
+      }).eq("id", permitId);
+      await refreshData();
+    } catch (e) {
+      alert("خطأ في إغلاق التصريح: " + e.message);
+    }
   });
 }
 
@@ -592,7 +655,7 @@ function buildReportHTML(permitId) {
         </div>
       </div>
       <div>
-        <h3 class="font-bold border-b pb-1 mb-2">الفنيون المكلفون وتعليمات فريقي والموافقة</h3>
+        <h3 class="font-bold border-b pb-1 mb-2">الفنيون المكلفون وتعليمات فريقهم والموافقة</h3>
         <table class="w-full border text-sm">
           <thead><tr class="bg-slate-100"><th class="border p-1">الاسم</th><th class="border p-1">الفريق</th><th class="border p-1">الحالة</th><th class="border p-1">الإمضاء</th></tr></thead>
           <tbody>
@@ -638,6 +701,10 @@ function closePrintModal() {
 function downloadPDF() {
   const el = document.getElementById("reportDoc");
   if (!el) return;
+  if (typeof html2pdf === "undefined") {
+    alert("مكتبة تحويل PDF لم تتحمل، استخدم زر الطباعة أو تنزيل Word");
+    return;
+  }
   const opt = {
     margin: 0.5,
     filename: "permit-report.pdf",
@@ -667,7 +734,15 @@ function downloadWord() {
   URL.revokeObjectURL(url);
 }
 
-if (currentUser) initApp();
+if (currentUser) {
+  initApp().catch(e => {
+    console.error(e);
+    localStorage.removeItem("cwp_user");
+    currentUser = null;
+    document.getElementById("appScreen").classList.add("hidden");
+    document.getElementById("loginScreen").classList.remove("hidden");
+  });
+}
 </script>
 </body>
 </html>
