@@ -2638,5 +2638,462 @@ ${p.safety_instructions || ""}</div>
   if (typeof currentUser !== "undefined" && currentUser) renderPermits();
 })();
 </script>
+<!-- إضافة إقرارات القفل/الإنهاء للمهندسين والمشرفين والسلامة + زر تعديل تصريح صدر بالفعل -->
+<script>
+(function () {
+
+  const CLOSE_DECLS = {
+    mechanical_engineer: "إقرار إنهاء مهندس الميكانيكا: أقر بأن أعمال الميكانيكا قد اكتملت وفقاً للشروط الفنية، وتم تأمين المعدات ورفع الأدوات وتأمين موقع العمل.",
+    electrical_engineer: "إقرار إنهاء مهندس الكهرباء: أقر بأن أعمال الكهرباء قد اكتملت، وتم إعادة تأمين اللوحات والكابلات وتأمين مصادر الطاقة ورفع الأدوات.",
+    mechanical_supervisor: "إقرار إنهاء مشرف الميكانيكا: أقر بأن فريق الميكانيكا أنهى العمل وغادر الموقع، وتم رفع الأدوات وتأمين المكان.",
+    electrical_supervisor: "إقرار إنهاء مشرف الكهرباء: أقر بأن فريق الكهرباء أنهى العمل وغادر الموقع، وتم رفع الأدوات وتأمين المكان."
+  };
+
+  const SAFETY_CLOSE_DECL = "إقرار إنهاء وفحص موقع العمل - مهندس السلامة: أشهد بأنني قمت بفحص ومراجعة موقع العمل والتأكد من تنفيذ كافة التعليمات والاحتياطات وإزالة الأدوات والمعدات وتأمين الموقع بالكامل، وأوافق على إغلاق التصريح.";
+
+  // ===== 1) إمضاء الخروج: إظهار إقرار الإنهاء الخاص بكل دور =====
+  window.signExit = async function (pid) {
+    if (currentUser.role === "technician") {
+      const rules = getFixed("completion_instructions").join("\n");
+      const techDecl = "إقرار الفني عند انتهاء العمل: أقر بأنني أنهيت العمل المكلف به، وقمت بإزالة الأدوات والمهمات الشخصية وتأمين موقع العمل والمغادرة، ولا أعود للقطار/العربة بعد رفع التصريح.";
+      if (!confirm(techDecl + "\n\nتعليمات القفل والإنهاء (11-15):\n" + rules + "\n\nهل توافق وتوقع إمضاء الخروج؟")) return;
+
+      startCrop(async (blob) => {
+        try {
+          const url = await uploadSig(blob);
+          const w = workers.find(x => x.permit_id === pid && Number(x.worker_id) === Number(currentUser.id));
+          await db.from("permit_workers").update({
+            exit_signature_url: url,
+            exit_signed_at: new Date().toISOString(),
+            exit_signed_by_name: currentUser.full_name
+          }).eq("id", w.id);
+          await db.from("permits").update({ status: "pending_closure" }).eq("id", pid);
+          await refreshData();
+          alert("تم إمضاء خروج الفني بنجاح");
+        } catch (e) { alert(e.message); }
+      });
+    } else {
+      const decl = CLOSE_DECLS[currentUser.role] || getDecl("completion");
+      if (!confirm(ROLE_NAMES[currentUser.role] + " - إقرار الإنهاء:\n\n" + decl + "\n\nهل تؤكد انتهاء العمل وتأمين الموقع وتوافق بالإمضاء؟")) return;
+
+      startCrop(async (blob) => {
+        try {
+          const url = await uploadSig(blob);
+          await db.from("permit_approvals").insert([{
+            permit_id: pid,
+            step_order: 2,
+            role_required: currentUser.role,
+            approver_id: currentUser.id,
+            approver_name: currentUser.full_name,
+            decision: "approved",
+            comments: "إقرار خروج/إنهاء",
+            signature_url: url,
+            signed_at: new Date().toISOString(),
+            phase: "closure"
+          }]);
+          await refreshData();
+          alert("تم إمضاء الخروج بنجاح");
+        } catch (e) { alert(e.message); }
+      });
+    }
+  };
+
+  // ===== 2) زر تعديل التصريح (للسلامة والأدمن) =====
+  window.openEditPermit = function (pid) {
+    if (!["safety_engineer", "admin"].includes(currentUser.role)) {
+      alert("صلاحية التعديل متاحة لمهندس السلامة والأدمن فقط");
+      return;
+    }
+    const p = permits.find(x => x.id === pid);
+    if (!p) return;
+
+    window.editingPermitId = pid;
+
+    // استدعاء شاشة الإنشاء ثم تعبئتها ببيانات التصريح الحالي
+    showCreateModal();
+
+    setTimeout(function () {
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
+
+      const modal = document.getElementById("createModal");
+      if (modal) {
+        const h2 = modal.querySelector("h2");
+        if (h2) h2.textContent = "تعديل تصريح صدر بالفعل - " + p.permit_no;
+      }
+
+      setVal("cPermitNo", p.permit_no);
+      setVal("cDate", p.work_date || "");
+      setVal("cDesc", p.work_description || "");
+      setVal("cTrain", p.train_no || "");
+      setVal("cTrack", p.track_no || "");
+      setVal("cLocDetails", p.location_details || "");
+      setVal("cFromDate", p.duration_from_date || "");
+      setVal("cFromTime", p.duration_from_time || "");
+      setVal("cToDate", p.duration_to_date || "");
+      setVal("cToTime", p.duration_to_time || "");
+      setVal("cEntryInst", p.safety_instructions || getFixed("entry_instructions").join("\n"));
+      setVal("cInternalNotes", p.internal_notes || "");
+
+      // أنواع العمل
+      const wts = p.work_types || (p.work_type ? String(p.work_type).split(",").map(s => s.trim()) : []);
+      document.querySelectorAll(".c-work-type").forEach(cb => { cb.checked = wts.includes(cb.value); });
+
+      // عزل الطاقة
+      const iso = p.isolation_data || {};
+      setChk("isoElec", iso.elec); setChk("isoMech", iso.mech); setChk("isoPneu", iso.pneu);
+      setVal("loto1", iso.loto1 || ""); setVal("loto2", iso.loto2 || ""); setVal("loto3", iso.loto3 || "");
+      setVal("isoBy", iso.isolated_by || "");
+      const respSel = document.getElementById("cIsoResponsible");
+      if (respSel && iso.responsible_role) respSel.value = iso.responsible_role;
+
+      // المهندسون والمشرفون
+      if (p.assigned_mech_eng_id) setVal("cMechEng", p.assigned_mech_eng_id);
+      if (p.assigned_elec_eng_id) setVal("cElecEng", p.assigned_elec_eng_id);
+      if (p.assigned_mech_sup_id) setVal("cMechSup", p.assigned_mech_sup_id);
+      if (p.assigned_elec_sup_id) setVal("cElecSup", p.assigned_elec_sup_id);
+
+      // الاحتياطات
+      (p.precautions_data || []).forEach((r, i) => {
+        const radio = document.querySelector(`input[name="prec_${i}"][value="${r.value}"]`);
+        if (radio) radio.checked = true;
+      });
+
+      // PPE
+      (p.ppe_data || []).forEach((r, i) => {
+        setChk(`ppe_used_${i}`, r.used);
+        setVal(`ppe_cond_${i}`, r.condition);
+        setVal(`ppe_note_${i}`, r.note || "");
+      });
+    }, 200);
+  };
+
+  // ===== 3) حفظ التعديل لو إحنا في وضع التعديل، أو إنشاء جديد =====
+  window.submitNewPermit = async function () {
+    try {
+      const wts = Array.from(document.querySelectorAll(".c-work-type:checked")).map(c => c.value);
+      if (!wts.length) { alert("اختر نوع العمل"); return; }
+
+      const precautions = getFixed("precautions").map((t, i) => ({
+        text: t,
+        value: (document.querySelector(`input[name="prec_${i}"]:checked`) || {}).value || "Yes"
+      }));
+
+      const ppe = getFixed("ppe").map((t, i) => ({
+        text: t,
+        used: document.getElementById(`ppe_used_${i}`).checked,
+        condition: document.getElementById(`ppe_cond_${i}`).value,
+        note: document.getElementById(`ppe_note_${i}`).value.trim()
+      }));
+
+      const payload = {
+        permit_no: document.getElementById("cPermitNo").value.trim(),
+        work_date: document.getElementById("cDate").value,
+        work_description: document.getElementById("cDesc").value.trim(),
+        train_no: document.getElementById("cTrain").value.trim(),
+        track_no: document.getElementById("cTrack").value.trim(),
+        work_types: wts,
+        location: wts[0] || "interior",
+        location_details: document.getElementById("cLocDetails").value.trim(),
+        work_type: wts.join(", "),
+        duration_from_date: document.getElementById("cFromDate").value,
+        duration_from_time: document.getElementById("cFromTime").value,
+        duration_to_date: document.getElementById("cToDate").value,
+        duration_to_time: document.getElementById("cToTime").value,
+        isolation_data: {
+          elec: document.getElementById("isoElec").checked,
+          mech: document.getElementById("isoMech").checked,
+          pneu: document.getElementById("isoPneu").checked,
+          loto1: document.getElementById("loto1").value.trim(),
+          loto2: document.getElementById("loto2").value.trim(),
+          loto3: document.getElementById("loto3").value.trim(),
+          isolated_by: document.getElementById("isoBy").value.trim(),
+          responsible_role: (document.getElementById("cIsoResponsible") || {}).value || "mechanical_engineer"
+        },
+        precautions_data: precautions,
+        ppe_data: ppe,
+        safety_instructions: document.getElementById("cEntryInst").value.trim(),
+        internal_notes: document.getElementById("cInternalNotes").value.trim(),
+        assigned_mech_eng_id: Number(document.getElementById("cMechEng").value || 0),
+        assigned_elec_eng_id: Number(document.getElementById("cElecEng").value || 0),
+        assigned_mech_sup_id: Number(document.getElementById("cMechSup").value || 0),
+        assigned_elec_sup_id: Number(document.getElementById("cElecSup").value || 0)
+      };
+
+      if (window.editingPermitId) {
+        // تعديل تصريح موجود
+        const { error } = await db.from("permits").update(payload).eq("id", window.editingPermitId);
+        if (error) throw error;
+        logAction("EDIT_PERMIT", payload.permit_no);
+        alert("تم تحديث بيانات التصريح بنجاح");
+      } else {
+        // إنشاء تصريح جديد
+        payload.status = "pending_mechanical_engineer";
+        payload.created_by = currentUser.id;
+        payload.is_locked = true;
+        const { error } = await db.from("permits").insert([payload]);
+        if (error) throw error;
+        logAction("CREATE_PERMIT", payload.permit_no);
+        alert("تم إصدار التصريح بنجاح: " + payload.permit_no);
+      }
+
+      window.editingPermitId = null;
+      clearDraft();
+      closeCreateModal();
+      await refreshData();
+    } catch (e) {
+      alert("خطأ في الحفظ: " + e.message);
+    }
+  };
+
+  // ===== 4) تحديث عرض الكروت لإضافة زر تعديل التصريح =====
+  window.renderPermits = function () {
+    const box = document.getElementById("permitsList");
+    if (!box || !currentUser) return;
+    box.innerHTML = "";
+    const list = getVisiblePermits();
+    if (!list.length) {
+      box.innerHTML = `<div class="bg-white p-6 rounded-xl text-center text-slate-500">لا توجد تصاريح متاحة لك حالياً</div>`;
+      return;
+    }
+    const isMgr = currentUser.role === "admin" || currentUser.role === "safety_engineer";
+
+    list.forEach(p => {
+      const st = getClosureState(p);
+      const canInit = canInitialAct(p);
+      const myTech = currentUser.role === "technician" ? st.pw.find(w => Number(w.worker_id) === Number(currentUser.id)) : null;
+      const canTechEntry = currentUser.role === "technician" && p.status === "active" && myTech && !myTech.signature_url;
+      const canTechExit = currentUser.role === "technician" && p.status === "active" && myTech && myTech.signature_url && !myTech.exit_signature_url;
+
+      const iso = p.isolation_data || {};
+      const respRole = iso.responsible_role || "mechanical_engineer";
+      const canIsoSign = !iso.isolated_signature_url && (currentUser.role === respRole || currentUser.role === "safety_engineer" || currentUser.role === "admin");
+
+      const isActive = ["active", "pending_closure", "closed"].includes(p.status);
+      let lockMsg = "", canExitOther = false;
+
+      if (isActive && p.status !== "closed" && currentUser.role !== "technician") {
+        if (currentUser.role === "mechanical_supervisor" || currentUser.role === "electrical_supervisor") {
+          if (st.supsDone.some(a => a.role_required === currentUser.role)) lockMsg = "تم توقيع خروجك بالفعل.";
+          else if (st.techsPending.length > 0) lockMsg = "مقفول: باقي خروج الفنيين: " + st.techsPending.map(w => w.worker_name).join(" ، ");
+          else canExitOther = true;
+        } else if (currentUser.role === "mechanical_engineer" || currentUser.role === "electrical_engineer") {
+          if (st.engsDone.some(a => a.role_required === currentUser.role)) lockMsg = "تم توقيع خروجك بالفعل.";
+          else if (st.techsPending.length > 0) lockMsg = "مقفول: بانتظار خروج الفنيين: " + st.techsPending.map(w => w.worker_name).join(" ، ");
+          else if (st.supsPending.length > 0) lockMsg = "مقفول: بانتظار توقيع المشرفين: " + st.supsPending.map(r => ROLE_ABBR[r]).join(" ، ");
+          else canExitOther = true;
+        }
+      }
+
+      const div = document.createElement("div");
+      div.className = "bg-white p-4 rounded-xl shadow space-y-2 border-r-4 border-emerald-600";
+      div.innerHTML = `
+        <div class="flex flex-wrap justify-between items-start gap-2">
+          <div>
+            <h3 class="font-bold text-lg">${p.permit_no} - ${p.location} ${p.train_no ? "| قطار: " + p.train_no : ""}</h3>
+            <p class="text-sm text-slate-600">${p.work_description || ""}</p>
+          </div>
+          <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">${STATUS_NAMES[p.status] || p.status}</span>
+        </div>
+
+        <div class="text-xs bg-slate-50 p-2 rounded border space-y-1">
+          <div><b>عزل الطاقة:</b> المسؤول: ${ROLE_ABBR[respRole] || respRole} |
+            ${iso.isolated_signature_url ? `<span class="text-green-700 font-bold">ممضى بواسطة ${iso.isolated_by_name || ""}</span>` : `<span class="text-red-700 font-bold">بانتظار الإمضاء</span>`}
+          </div>
+          <div><b>إمضاءات الفنيين:</b> فتح (${st.pw.filter(w => w.signature_url).length}/${st.pw.length}) | خروج (${st.techsDone.length}/${st.pw.length})</div>
+          ${st.techsPending.length ? `<div class="text-red-700 font-bold">لم يمضِ خروج: ${st.techsPending.map(w => w.worker_name).join(" ، ")}</div>` : `<div class="text-green-700 font-bold">الكل مضى خروج ✔</div>`}
+        </div>
+
+        ${isMgr && p.internal_notes ? `<div class="bg-yellow-50 border border-yellow-300 p-2 rounded text-xs text-yellow-900"><b>ملاحظة داخلية:</b> ${p.internal_notes}</div>` : ""}
+        ${lockMsg ? `<div class="bg-red-50 border border-red-300 text-red-800 text-xs p-2 rounded"><b>سبب القفل:</b> ${lockMsg}</div>` : ""}
+
+        <div class="flex flex-wrap gap-2 pt-2">
+          ${canInit ? `<button type="button" onclick="openApprove(${p.id})" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm font-bold">قراءة الإقرار والموافقة بالإمضاء</button>` : ""}
+          ${canIsoSign ? `<button type="button" onclick="signIsolation(${p.id})" class="bg-teal-600 text-white px-3 py-1.5 rounded text-sm font-bold">إمضاء عزل الطاقة (المسؤول: ${ROLE_ABBR[respRole] || respRole})</button>` : ""}
+          ${canTechEntry ? `<button type="button" onclick="signTechEntry(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-bold">إمضاء تعليمات الفتح (1-10)</button>` : ""}
+          ${canTechExit ? `<button type="button" onclick="signExit(${p.id})" class="bg-orange-700 text-white px-3 py-1.5 rounded text-sm font-bold">إقرار وإمضاء القفل والخروج (11-15)</button>` : ""}
+          ${canExitOther ? `<button type="button" onclick="signExit(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-bold">إقرار وإمضاء خروج ${ROLE_ABBR[currentUser.role]}</button>` : ""}
+          ${(isMgr || canInit) ? `<button type="button" onclick="openAssignTech(${p.id})" class="bg-sky-600 text-white px-3 py-1.5 rounded text-sm font-bold">تحديد الفنيين</button>` : ""}
+          ${isMgr ? `<button type="button" onclick="openEditPermit(${p.id})" class="bg-indigo-600 text-white px-3 py-1.5 rounded text-sm font-bold">تعديل التصريح</button>` : ""}
+          ${isMgr && p.status !== "closed" ? `<button type="button" onclick="openProxySign(${p.id})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-sm font-bold">توقيع بالنيابة / إغلاق السلامة</button>` : ""}
+          <button type="button" onclick="openPrintView(${p.id})" class="bg-slate-700 text-white px-3 py-1.5 rounded text-sm">معاينة وتصدير PDF / Word</button>
+          ${isMgr ? `<button type="button" onclick="deletePermit(${p.id})" class="bg-red-600 text-white px-3 py-1.5 rounded text-sm">حذف</button>` : ""}
+        </div>`;
+      box.appendChild(div);
+    });
+  };
+
+  // ===== 5) التقرير: إظهار إقرارات الإنهاء للمهندسين والمشرفين والسلامة بوضوح =====
+  window.buildReport = function (pid) {
+    const p = permits.find(x => x.id === pid);
+    if (!p) return "";
+    const pw = workers.filter(w => w.permit_id === pid);
+    const paInit = approvals.filter(a => a.permit_id === pid && a.phase !== "closure");
+    const paClo = approvals.filter(a => a.permit_id === pid && a.phase === "closure");
+    const pc = closures.filter(c => c.permit_id === pid);
+
+    const getSig = (arr, role) => {
+      const a = arr.find(x => x.role_required === role);
+      return a ? { name: a.approver_name || "", time: a.signed_at ? new Date(a.signed_at).toLocaleString("ar-EG") : "", url: a.signature_url || "" } : { name: "", time: "", url: "" };
+    };
+
+    const nameCell = s => `<td style="vertical-align:middle; font-size:10px; line-height:1.3;">${s.name || ""}${s.time ? `<div style="font-size:8px; color:#475569;">${s.time}</div>` : ""}</td>`;
+    const sigCell = s => `<td style="vertical-align:middle;"><div class="sig-box">${s.url ? `<img src="${s.url}" />` : ""}</div></td>`;
+    const sigRow = (title, s) => `<tr><td style="font-weight:bold; width:18%;">${title}</td>${nameCell(s)}${sigCell(s)}</tr>`;
+
+    const authHead = `<thead><tr><th style="width:18%;">Title / الصفة</th><th style="width:41%;">Name / الاسم</th><th style="width:41%;">Signature / التوقيع</th></tr></thead>`;
+
+    const meI = getSig(paInit, "mechanical_engineer"), elI = getSig(paInit, "electrical_engineer"), msI = getSig(paInit, "mechanical_supervisor"), esI = getSig(paInit, "electrical_supervisor"), sfI = getSig(paInit, "safety_engineer");
+    const meC = getSig(paClo, "mechanical_engineer"), elC = getSig(paClo, "electrical_engineer"), msC = getSig(paClo, "mechanical_supervisor"), esC = getSig(paClo, "electrical_supervisor"), sfC = getSig(paClo, "safety_engineer");
+
+    const iso = p.isolation_data || {};
+    const isoRespRole = iso.responsible_role || "mechanical_engineer";
+    const isoSignName = iso.isolated_by_name || "";
+    const isoSignUrl = iso.isolated_signature_url || "";
+
+    const precRows = (p.precautions_data || []).map((r, i) => `<tr><td style="text-align:right">${i + 1}. ${r.text}</td><td>${r.value === "Yes" ? "✔" : ""}</td><td>${r.value === "No" ? "✔" : ""}</td><td>${r.value === "N/A" ? "✔" : ""}</td></tr>`).join("");
+    const ppeRows = (p.ppe_data || []).map(r => `<tr><td style="text-align:right">${r.text}</td><td>${r.used ? "✔" : ""}</td><td>${r.condition}</td><td>${r.note || ""}</td></tr>`).join("");
+
+    const rowCount = Math.max(28, pw.length);
+    const entryWorkerRows = Array.from({ length: rowCount }).map((_, i) => {
+      const w = pw[i];
+      return `<tr><td style="width:10%;">${i + 1}</td><td style="width:45%; text-align:right;">${w ? w.worker_name : ""}</td><td style="width:45%; vertical-align:middle;">${w && w.signature_url ? `<img src="${w.signature_url}" style="max-height:24px;" />` : ""}</td></tr>`;
+    }).join("");
+    const exitWorkerRows = Array.from({ length: rowCount }).map((_, i) => {
+      const w = pw[i];
+      return `<tr><td style="width:10%;">${i + 1}</td><td style="width:45%; text-align:right;">${w ? w.worker_name : ""}</td><td style="width:45%; vertical-align:middle;">${w && w.exit_signature_url ? `<img src="${w.exit_signature_url}" style="max-height:24px;" />` : ""}</td></tr>`;
+    }).join("");
+
+    return `<div class="bg-white p-4 text-right" id="reportDoc" style="direction:rtl;">
+      <div class="page-break">
+        <div class="flex justify-between items-center border-b-2 border-slate-800 pb-1 mb-2">
+          <div style="direction:ltr"><img src="${LOGO_URL}" style="height:40px" onerror="this.style.display='none'"/></div>
+          <h1 class="font-bold text-base">COLD WORK PERMIT FORM / تصريح عمل</h1>
+          <div style="width:80px"></div>
+        </div>
+
+        <div class="flex justify-between text-xs font-bold mb-1 border p-1">
+          <div>Permit No: <u>${p.permit_no}</u></div>
+          <div>Date: <u>${p.work_date || ""}</u></div>
+          <div>Train: <u>${p.train_no || ""}</u></div>
+          <div>Track: <u>${p.track_no || ""}</u></div>
+        </div>
+
+        <div class="border p-1 text-xs mb-1"><b>1) Description:</b> ${p.work_description || ""}</div>
+        <div class="flex justify-around text-xs font-bold border p-1 mb-2">
+          <span>ROOF ${(p.work_types || []).includes("ROOF WORK") ? "☑" : "☐"}</span>
+          <span>INTERIOR ${(p.work_types || []).includes("INTERIOR WORK") ? "☑" : "☐"}</span>
+          <span>UNDERFRAME ${(p.work_types || []).includes("UNDERFRAME WORK") ? "☑" : "☐"}</span>
+          <span>MANUAL CLEANING ${(p.work_types || []).includes("MANUAL CLEANING") ? "☑" : "☐"}</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 mb-2">
+          <div class="border p-1">
+            <div class="font-bold text-xs mb-1">Entry Train/Coach and Work Instruction (1-10) / تعليمات الدخول والفتح</div>
+            <div class="text-[10px] whitespace-pre-line" style="line-height:1.4;">${p.safety_instructions || getFixed("entry_instructions").join("\n")}</div>
+          </div>
+          <div>
+            <div class="font-bold text-xs mb-1 text-center bg-slate-100 border p-1">أسماء وإمضاءات الفنيين عند الفتح / Workers Entry Signatures</div>
+            <table class="form-table">
+              <thead><tr><th style="width:10%">No</th><th style="width:45%">Name / الاسم</th><th style="width:45%">Signature / التوقيع</th></tr></thead>
+              <tbody>${entryWorkerRows}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <table class="form-table mb-2">
+          <tr><th colspan="4">2) Duration / المدة</th></tr>
+          <tr>
+            <td>From: ${p.duration_from_date || ""} ${p.duration_from_time || ""}</td>
+            <td>To: ${p.duration_to_date || ""} ${p.duration_to_time || ""}</td>
+            <td colspan="2">Isolation: E:${iso.elec ? "☑" : "☐"} M:${iso.mech ? "☑" : "☐"} P:${iso.pneu ? "☑" : "☐"}</td>
+          </tr>
+        </table>
+
+        <table class="form-table mb-2">
+          <tr><th colspan="4">3) Power Isolation / عزل الطاقة (المسؤول: ${ROLE_NAMES[isoRespRole] || isoRespRole})</th></tr>
+          <tr>
+            <td>Electrical Isolation ${iso.elec ? "☑" : "☐"}</td>
+            <td>Mechanical Isolation ${iso.mech ? "☑" : "☐"}</td>
+            <td>Pneumatic Isolation ${iso.pneu ? "☑" : "☐"}</td>
+            <td style="width:35%; vertical-align:middle;">
+              <b>Isolated By / معزولة بواسطة:</b>
+              <div style="font-size:10px; margin-top:2px;">${isoSignName}</div>
+              ${isoSignUrl ? `<img src="${isoSignUrl}" style="max-height:30px; margin-top:2px;" />` : ""}
+            </td>
+          </tr>
+          <tr>
+            <td>LOTO 1 Location: ${iso.loto1 || ""}</td>
+            <td>LOTO 2 Location: ${iso.loto2 || ""}</td>
+            <td>LOTO 3 Location: ${iso.loto3 || ""}</td>
+            <td></td>
+          </tr>
+        </table>
+
+        <table class="form-table">
+          <thead><tr><th style="text-align:right;width:75%">4) Preparations and Precautions / الاستعدادات والاحتياطات</th><th>Yes</th><th>No</th><th>N/A</th></tr></thead>
+          <tbody>${precRows}</tbody>
+        </table>
+      </div>
+
+      <div>
+        <table class="form-table mb-2">
+          <thead><tr><th style="text-align:right">5) Mandatory PPE / مهمات الوقاية الشخصية</th><th>Used</th><th>Condition</th><th>Notes</th></tr></thead>
+          <tbody>${ppeRows}</tbody>
+        </table>
+
+        <div class="grid grid-cols-2 gap-2 mb-2">
+          <div class="border p-1">
+            <b class="text-xs">6) Issuing Authority / جهة الإصدار</b>
+            <div class="text-[10px] mb-1">${getDecl("mechanical_engineer")}</div>
+            <table class="form-table">${authHead}<tbody>${sigRow("PM Eng", meI)}${sigRow("CM Eng", elI)}${sigRow("PM Sup", msI)}${sigRow("CM Sup", esI)}</tbody></table>
+          </div>
+          <div class="border p-1">
+            <b class="text-xs">7) Approval Authority / جهة الموافقة</b>
+            <div class="text-[10px] mb-1">${getDecl("safety_engineer")}</div>
+            <table class="form-table">${authHead}<tbody>${sigRow("Safety Eng", sfI)}</tbody></table>
+          </div>
+        </div>
+
+        <!-- Section 8: إقرارات الإنهاء للمشرفين والمهندسين -->
+        <div class="border p-1 mb-2">
+          <b class="text-xs">8) Completion Declarations & Signatures / إقرارات وإمضاءات الإنهاء (المشرفون والمهندسون)</b>
+          <div class="text-[9px] mt-1 space-y-0.5" style="line-height:1.3;">
+            <div><b>PM Sup:</b> ${CLOSE_DECLS.mechanical_supervisor}</div>
+            <div><b>CM Sup:</b> ${CLOSE_DECLS.electrical_supervisor}</div>
+            <div><b>PM Eng:</b> ${CLOSE_DECLS.mechanical_engineer}</div>
+            <div><b>CM Eng:</b> ${CLOSE_DECLS.electrical_engineer}</div>
+          </div>
+          <table class="form-table mt-1">${authHead}<tbody>${sigRow("PM Sup", msC)}${sigRow("CM Sup", esC)}${sigRow("PM Eng", meC)}${sigRow("CM Eng", elC)}</tbody></table>
+        </div>
+
+        <div class="border p-1 mb-2">
+          <div class="font-bold text-xs mb-1">Completion Work Instruction (11-15) / تعليمات القفل والإنهاء</div>
+          <div class="text-[10px] whitespace-pre-line mb-1" style="line-height:1.4;">${getFixed("completion_instructions").join("\n")}</div>
+          <div class="border-t pt-1 mt-1">
+            <div class="font-bold text-xs mb-1">إقرار الفنيين عند الإنهاء:</div>
+            <div class="text-[10px] mb-1">أقر كل فني بأنه أنهى العمل المكلف به، وقام بإزالة الأدوات والمهمات الشخصية وتأمين موقع العمل والمغادرة.</div>
+            <div class="font-bold text-xs mb-1 text-center bg-slate-100 border p-1">أسماء وإمضاءات الفنيين عند القفل والخروج</div>
+            <table class="form-table">
+              <thead><tr><th style="width:10%">No</th><th style="width:45%">Name / الاسم</th><th style="width:45%">Signature / التوقيع</th></tr></thead>
+              <tbody>${exitWorkerRows}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Section 9: إقرار السلامة -->
+        <div class="border p-1 mb-2">
+          <b class="text-xs">9) Permit Audit / Worksite Check / مراجعة وفحص موقع العمل - Safety Eng</b>
+          <div class="text-[10px] my-1">${SAFETY_CLOSE_DECL}</div>
+          <table class="form-table">${authHead}<tbody>${sigRow("Safety Eng", sfC)}</tbody></table>
+          ${pc[0] ? `<div class="text-[10px] mt-1"><b>ملاحظات الإغلاق:</b> ${pc[0].closure_instructions}</div>` : ""}
+        </div>
+      </div>
+    </div>`;
+  };
+
+  if (typeof currentUser !== "undefined" && currentUser) renderPermits();
+})();
+</script>
 </body>
 </html>
