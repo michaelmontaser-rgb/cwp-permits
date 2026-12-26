@@ -10,1110 +10,707 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
-  body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-  .form-table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  .form-table th, .form-table td { border: 1px solid #1e293b; padding: 3px 5px; text-align: center; }
-  .form-table th { background: #f1f5f9; font-weight: bold; }
-  .sig-box { height: 38px; display: flex; align-items: center; justify-content: center; }
-  .sig-box img { max-height: 36px; max-width: 100%; }
-  @media print {
-    .no-print { display: none !important; }
-    body { background: white !important; padding: 0; margin: 0; }
-    .page-break { page-break-after: always; }
-  }
+body{font-family:'Segoe UI',Tahoma,sans-serif;}
+.form-table{width:100%;border-collapse:collapse;font-size:11px;}
+.form-table th,.form-table td{border:1px solid #1e293b;padding:3px 5px;text-align:center;}
+.form-table th{background:#f1f5f9;font-weight:bold;}
+.sig-box{height:36px;display:flex;align-items:center;justify-content:center;}
+.sig-box img{max-height:34px;max-width:100%;}
+@media print{.no-print{display:none!important;}body{background:#fff!important;}.page-break{page-break-after:always;}}
 </style>
 </head>
 <body class="bg-slate-100 min-h-screen text-slate-800">
 
 <script>
-const SUPABASE_URL = "https://nrllgrmjbpcrbzunzkiu.supabase.co";
-const SUPABASE_KEY = "sb_publishable_tB_IEgpEzZ7IISl29ESbgA_mZYVTbPs";
-let db = null;
-try { if (window.supabase) db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY); } catch(e){ console.error(e); }
+const SUPABASE_URL="https://nrllgrmjbpcrbzunzkiu.supabase.co";
+const SUPABASE_KEY="sb_publishable_tB_IEgpEzZ7IISl29ESbgA_mZYVTbPs";
+let db=null;try{if(window.supabase)db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);}catch(e){console.error(e);}
+const LOGO_URL="logo.png";
+const ROLE_NAMES={admin:"مدير النظام",safety_engineer:"مهندس السلامة (Safety Eng)",mechanical_engineer:"مهندس الميكانيكا (PM Eng)",electrical_engineer:"مهندس الكهرباء (CM Eng)",mechanical_supervisor:"مشرف الميكانيكا (PM Sup)",electrical_supervisor:"مشرف الكهرباء (CM Sup)",technician:"فني"};
+const ROLE_ABBR={admin:"Admin",safety_engineer:"Safety Eng",mechanical_engineer:"PM Eng",electrical_engineer:"CM Eng",mechanical_supervisor:"PM Sup",electrical_supervisor:"CM Sup",technician:"Tech"};
+const TEAM_NAMES={mechanical:"ميكانيكا",electrical:"كهرباء",general:"عام"};
+const STATUS_NAMES={pending_mechanical_engineer:"بانتظار PM Eng",pending_electrical_engineer:"بانتظار CM Eng",pending_supervisors:"بانتظار المشرفين",pending_final_safety:"بانتظار اعتماد السلامة",active:"نشط - جاري العمل",pending_closure:"جاري الخروج / الإنهاء",closed:"مغلق - انتهى العمل",rejected:"مرفوض"};
 
-const LOGO_URL = "logo.png";
-const ROLE_NAMES = {
-  admin: "مدير النظام", safety_engineer: "مهندس السلامة (Safety Eng)",
-  mechanical_engineer: "مهندس الميكانيكا (PM Eng)", electrical_engineer: "مهندس الكهرباء (CM Eng)",
-  mechanical_supervisor: "مشرف الميكانيكا (PM Sup)", electrical_supervisor: "مشرف الكهرباء (CM Sup)",
-  technician: "فني"
-};
-const ROLE_ABBR = {
-  admin: "Admin", safety_engineer: "Safety Eng", mechanical_engineer: "PM Eng",
-  electrical_engineer: "CM Eng", mechanical_supervisor: "PM Sup", electrical_supervisor: "CM Sup", technician: "Tech"
-};
-const TEAM_NAMES = { mechanical: "ميكانيكا", electrical: "كهرباء", general: "عام" };
-const AREA_NAMES = { interior: "INTERIOR - الداخل", roof: "ROOF - السطح", "under frame": "UNDERFRAME - أسفل الهيكل" };
-const STATUS_NAMES = {
-  pending_mechanical_engineer: "بانتظار مهندس الميكانيكا (PM Eng)",
-  pending_electrical_engineer: "بانتظار مهندس الكهرباء (CM Eng)",
-  pending_supervisors: "بانتظار المشرفين (PM Sup / CM Sup)",
-  pending_final_safety: "بانتظار اعتماد السلامة (Safety Eng)",
-  active: "نشط - جاري العمل",
-  pending_closure: "بانتظار الإنهاء والخروج",
-  closed: "مغلق - انتهى العمل",
-  rejected: "مرفوض"
-};
-
-const DEFAULT_PRECAUTIONS = [
-  "Have the relevant authorities been contacted to ensure the train/Coach does not move during maintenance?",
-  "Has all technical information and the work schedule been provided to the team responsible for the work permit?",
-  "Has it been ensured that the proper tools and equipment are used for the required work?",
-  "Have these tools and equipment been inspected?",
-  "Have procedures been taken to isolate electricity from the train/Coach before starting work?",
-  "Have procedures been implemented to isolate batteries and power sources during work?",
-  "Have personal protective equipment (PPE) been provided?",
-  "Was a pre-work meeting held?",
-  "Have the required work instructions been provided?",
-  "Are there safe walking routes to access the train/Coach?",
-  "Are there warning systems in place when the train/Coach moves?",
-  "Are chemical containers in good condition and clearly marked with warning labels?",
-  "Has a communication method been provided between workers to ensure coordination of tasks?",
-  "Are suitable lifting and transport means available?",
-  "Working properly and in good condition?",
-  "Have appropriate tools been provided for the cleaning team?",
-  "Are fire-fighting means available?",
-  "Are first aid facilities available?",
-  "Are there facilities for disposal of hazardous waste in the workshop?"
+const DEFAULT_PRECAUTIONS=[
+"Have the relevant authorities been contacted to ensure the train/Coach does not move during maintenance?",
+"Has all technical information and the work schedule been provided to the team responsible for the work permit?",
+"Has it been ensured that the proper tools and equipment are used for the required work?",
+"Have these tools and equipment been inspected?",
+"Have procedures been taken to isolate electricity from the train/Coach before starting work?",
+"Have procedures been implemented to isolate batteries and power sources during work?",
+"Have personal protective equipment (PPE) been provided?",
+"Was a pre-work meeting held?",
+"Have the required work instructions been provided?",
+"Are there safe walking routes to access the train/Coach?",
+"Are there warning systems in place when the train/Coach moves?",
+"Are chemical containers in good condition and clearly marked with warning labels?",
+"Has a communication method been provided between workers to ensure coordination of tasks?",
+"Are suitable lifting and transport means available?",
+"Working properly and in good condition?",
+"Have appropriate tools been provided for the cleaning team?",
+"Are fire-fighting means available?",
+"Are first aid facilities available?",
+"Are there facilities for disposal of hazardous waste in the workshop?"
 ];
-
-const DEFAULT_PPE = [
-  "Reflective vest / فيست", "Safety shoes / حذاء السلامة", "Safety Goggles / نظارات السلامة",
-  "Helmet/Cap / خوذة", "Ear Protection / حماية الأذن", "Dust Mask / كمامة",
-  "Safety Harness / حزام الأمان", "Knee Protection / حماية الركبة",
-  "Face Shield / غطاء الوجه", "Gloves / قفازات"
+const DEFAULT_PPE=["Reflective vest / فيست","Safety shoes / حذاء السلامة","Safety Goggles / نظارات السلامة","Helmet/Cap / خوذة","Ear Protection / حماية الأذن","Dust Mask / كمامة","Safety Harness / حزام الأمان","Knee Protection / حماية الركبة","Face Shield / غطاء الوجه","Gloves / قفازات"];
+const DEFAULT_ENTRY=[
+"ممنوع بدء أي أعمال قبل إصدار تصريح العمل وتوقيعه من المسؤولين.",
+"ممنوع بدء الصيانة قبل عزل الطاقة (LOTO).",
+"التأكد من سلامة السلالم والمهمات المستخدمة.",
+"الالتزام بتخطيط العمل وتنسيق جميع أفراد الفريق.",
+"استخدام الأدوات المناسبة والمطابقة للمواصفات.",
+"ممنوع التواجد في أماكن غير مخصصة للعمل.",
+"الالتزام بارتداء مهمات الوقاية الشخصية.",
+"ممنوع التدخين داخل القطار/العربة.",
+"الالتزام بحركة القطارات ونقاط العبور.",
+"الإبلاغ الفوري عن أي حادث أو إصابة."
 ];
-
-const DEFAULT_ENTRY = [
-  "ممنوع بدء أي أعمال قبل إصدار تصريح العمل وتوقيعه من المسؤولين.",
-  "ممنوع بدء الصيانة قبل عزل الطاقة (LOTO).",
-  "التأكد من سلامة السلالم والمهمات المستخدمة.",
-  "الالتزام بتخطيط العمل وتنسيق جميع أفراد الفريق.",
-  "استخدام الأدوات المناسبة والمطابقة للمواصفات.",
-  "ممنوع التواجد في أماكن غير مخصصة للعمل.",
-  "الالتزام بارتداء مهمات الوقاية الشخصية.",
-  "ممنوع التدخين داخل القطار/العربة.",
-  "الالتزام بحركة القطارات ونقاط العبور.",
-  "الإبلاغ الفوري عن أي حادث أو إصابة."
+const DEFAULT_COMPLETION=[
+"التأكد من عدم ترك معدات أو أدوات أو مهمات وقاية في مكان العمل.",
+"عدم العودة للقطار/العربة بعد بدء الإنهاء ورفع التصريح.",
+"الالتزام بحركة القطارات والعربات في نقاط العبور.",
+"التخلص من المخلفات الخطرة في الأماكن المخصصة.",
+"التأكد من نظافة المكان بعد انتهاء العمل."
 ];
-
-const DEFAULT_COMPLETION = [
-  "التأكد من عدم ترك معدات أو أدوات أو مهمات وقاية في مكان العمل.",
-  "عدم العودة للقطار/العربة بعد بدء الإنهاء ورفع التصريح.",
-  "الالتزام بحركة القطارات والعربات في نقاط العبور.",
-  "التخلص من المخلفات الخطرة في الأماكن المخصصة.",
-  "التأكد من نظافة المكان بعد انتهاء العمل."
-];
-
-const DEFAULT_DECLARATIONS = {
-  mechanical_engineer: "I have read, understood and accept the requirements of this permit, I will ensure that everyone working under my supervision will strictly follow the requirements of this permit and precautions.",
-  electrical_engineer: "I certify that it is safe to work in the area/on the task detailed above and that all safety measures detailed in isolation and precautions have been carried out.",
-  mechanical_supervisor: "I have read, understood and accept the requirements of this permit and will supervise the mechanical team accordingly.",
-  electrical_supervisor: "I have read, understood and accept the requirements of this permit and will supervise the electrical team accordingly.",
-  safety_engineer: "I certify that it is safe to work in the area/on the task detailed above and all safety measures have been carried out.",
-  completion: "I hereby certify that the work for which this permit was issued is now completed and that all persons have evacuated the site/train, all tools and equipment are removed."
+const DEFAULT_DECL={
+mechanical_engineer:"I have read, understood and accept the requirements of this permit, I will ensure everyone under my supervision strictly follows the permit and precautions.",
+electrical_engineer:"I certify that it is safe to work in the area/on the task above and all safety measures have been carried out.",
+mechanical_supervisor:"I have read, understood and accept the requirements of this permit and will supervise the mechanical team.",
+electrical_supervisor:"I have read, understood and accept the requirements of this permit and will supervise the electrical team.",
+safety_engineer:"I certify that it is safe to work in the area/on the task detailed above and all safety measures have been carried out.",
+completion:"I hereby certify that the work for which this permit was issued is now completed and all persons have evacuated and tools removed."
 };
 
-let currentUser = JSON.parse(localStorage.getItem("cwp_user") || "null");
-let permits = [], workers = [], approvals = [], closures = [], profilesList = [], fixedList = [];
-let cropperImage = null, cropRect = {x:.2, y:.2, w:.6, h:.6}, pendingAction = null, currentPermitId = null;
+let currentUser=JSON.parse(localStorage.getItem("cwp_user")||"null");
+let permits=[],workers=[],approvals=[],closures=[],profilesList=[],fixedList=[];
+let cropperImage=null,cropRect={x:.2,y:.2,w:.6,h:.6},pendingAction=null,currentPermitId=null,assignPid=null;
 
-function getFixed(cat) {
-  const rows = fixedList.filter(x => x.category === cat).sort((a,b)=>(a.item_order||0)-(b.item_order||0));
-  if (rows.length) return rows.map(x => x.text_content);
-  if (cat === "entry_instructions") return DEFAULT_ENTRY;
-  if (cat === "completion_instructions") return DEFAULT_COMPLETION;
-  if (cat === "precautions") return DEFAULT_PRECAUTIONS;
-  if (cat === "ppe") return DEFAULT_PPE;
-  return [];
+function getFixed(cat){
+const rows=fixedList.filter(x=>x.category===cat).sort((a,b)=>(a.item_order||0)-(b.item_order||0));
+if(rows.length)return rows.map(x=>x.text_content);
+if(cat==="entry_instructions")return DEFAULT_ENTRY;
+if(cat==="completion_instructions")return DEFAULT_COMPLETION;
+if(cat==="precautions")return DEFAULT_PRECAUTIONS;
+if(cat==="ppe")return DEFAULT_PPE;
+return [];
 }
-function getDeclaration(role) {
-  const r = fixedList.find(x => x.category === "declaration" && x.target_key === role);
-  return r ? r.text_content : (DEFAULT_DECLARATIONS[role] || "");
-}
-function genPassword() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
-  let s = ""; for (let i=0;i<8;i++) s += chars.charAt(Math.floor(Math.random()*chars.length));
-  return s;
-}
-function genBarcode() { return "CWP-" + Math.floor(100000 + Math.random()*900000); }
-function logAction(action, details) {
-  if (!db) return;
-  db.from("audit_log").insert([{ user_name: currentUser ? currentUser.full_name : "system", action, details }]).catch(()=>{});
-}
+function getDecl(role){const r=fixedList.find(x=>x.category==="declaration"&&x.target_key===role);return r?r.text_content:(DEFAULT_DECL[role]||"");}
+function genPassword(){const c="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";let s="";for(let i=0;i<8;i++)s+=c.charAt(Math.floor(Math.random()*c.length));return s;}
+function genBarcode(){return "CWP-"+Math.floor(100000+Math.random()*900000);}
+function logAction(a,d){if(db)db.from("audit_log").insert([{user_name:currentUser?currentUser.full_name:"system",action:a,details:d}]).catch(()=>{});}
 
-/* ====== تسجيل الدخول ====== */
-async function doLogin() {
-  const err = document.getElementById("loginError");
-  err.classList.add("hidden");
-  try {
-    if (!db) throw new Error("فشل الاتصال بقاعدة البيانات، حدث الصفحة.");
-    const input = document.getElementById("loginUsername").value.trim();
-    const password = document.getElementById("loginPassword").value.trim();
-    if (!input || !password) throw new Error("اكتب اسم المستخدم وكلمة المرور");
-
-    // يدعم اسم المستخدم أو الاسم بالإنجليزي أو بالعربي
-    const { data, error } = await db.from("profiles").select("*")
-      .or(`username.eq.${input},full_name_en.eq.${input},full_name_ar.eq.${input},full_name.eq.${input}`)
-      .eq("password", password).maybeSingle();
-
-    if (error) throw new Error("خطأ قاعدة البيانات: " + error.message);
-    if (!data) throw new Error("بيانات الدخول غير صحيحة");
-
-    currentUser = data;
-    localStorage.setItem("cwp_user", JSON.stringify(currentUser));
-    await initApp();
-  } catch (e) {
-    err.textContent = e.message || "حدث خطأ";
-    err.classList.remove("hidden");
-  }
+/* ====== الدخول ====== */
+async function doLogin(){
+const err=document.getElementById("loginError");err.classList.add("hidden");
+try{
+if(!db)throw new Error("فشل الاتصال بقاعدة البيانات");
+const inp=document.getElementById("loginUsername").value.trim(),pw=document.getElementById("loginPassword").value.trim();
+if(!inp||!pw)throw new Error("اكتب البيانات");
+const {data,error}=await db.from("profiles").select("*").or(`username.eq.${inp},full_name_en.eq.${inp},full_name_ar.eq.${inp},full_name.eq.${inp}`).eq("password",pw).maybeSingle();
+if(error)throw new Error(error.message);
+if(!data)throw new Error("بيانات الدخول غير صحيحة");
+currentUser=data;localStorage.setItem("cwp_user",JSON.stringify(currentUser));await initApp();
+}catch(e){err.textContent=e.message;err.classList.remove("hidden");}
 }
-function logout() {
-  localStorage.removeItem("cwp_user"); currentUser = null;
-  document.getElementById("appScreen").classList.add("hidden");
-  document.getElementById("loginScreen").classList.remove("hidden");
-}
-async function initApp() {
-  document.getElementById("loginScreen").classList.add("hidden");
-  document.getElementById("appScreen").classList.remove("hidden");
-  document.getElementById("userInfo").textContent = `${currentUser.full_name} - ${ROLE_NAMES[currentUser.role] || currentUser.role} (${ROLE_ABBR[currentUser.role] || ""})`;
-  const isMgr = currentUser.role === "admin" || currentUser.role === "safety_engineer";
-  document.getElementById("btnCreatePermit").classList.toggle("hidden", !isMgr);
-  document.getElementById("btnManageUsers").classList.toggle("hidden", !isMgr);
-  document.getElementById("btnManageFixed").classList.toggle("hidden", !isMgr);
-  document.getElementById("btnManageExcel").classList.toggle("hidden", !isMgr);
-  await refreshData();
+function logout(){localStorage.removeItem("cwp_user");currentUser=null;document.getElementById("appScreen").classList.add("hidden");document.getElementById("loginScreen").classList.remove("hidden");}
+
+async function initApp(){
+document.getElementById("loginScreen").classList.add("hidden");
+document.getElementById("appScreen").classList.remove("hidden");
+document.getElementById("userInfo").textContent=`${currentUser.full_name} - ${ROLE_NAMES[currentUser.role]||currentUser.role}`;
+const mgr=currentUser.role==="admin"||currentUser.role==="safety_engineer";
+document.getElementById("btnCreatePermit").classList.toggle("hidden",!mgr);
+document.getElementById("btnManageUsers").classList.toggle("hidden",!mgr);
+document.getElementById("btnManageFixed").classList.toggle("hidden",!mgr);
+document.getElementById("btnManageExcel").classList.toggle("hidden",!mgr);
+await refreshData();
 }
 
-/* ====== تحميل البيانات ====== */
-async function refreshData() {
-  try {
-    if (!db) return;
-    const [p,w,a,c,u,f] = await Promise.all([
-      db.from("permits").select("*").order("id", {ascending:false}),
-      db.from("permit_workers").select("*"),
-      db.from("permit_approvals").select("*").order("id", {ascending:true}),
-      db.from("permit_closures").select("*"),
-      db.from("profiles").select("*").order("id", {ascending:true}),
-      db.from("fixed_instructions").select("*").order("item_order", {ascending:true})
-    ]);
-    if (p.error) throw p.error;
-    permits = p.data || []; workers = w.data || []; approvals = a.data || [];
-    closures = c.data || []; profilesList = u.data || []; fixedList = f.data || [];
-    renderBanners(); renderPermits();
-  } catch (e) { alert("خطأ تحميل البيانات: " + e.message); }
+async function refreshData(){
+try{
+if(!db)return;
+const [p,w,a,c,u,f]=await Promise.all([
+db.from("permits").select("*").order("id",{ascending:false}),
+db.from("permit_workers").select("*"),
+db.from("permit_approvals").select("*").order("id",{ascending:true}),
+db.from("permit_closures").select("*"),
+db.from("profiles").select("*").order("id",{ascending:true}),
+db.from("fixed_instructions").select("*").order("item_order",{ascending:true})
+]);
+permits=p.data||[];workers=w.data||[];approvals=a.data||[];closures=c.data||[];profilesList=u.data||[];fixedList=f.data||[];
+renderBanners();renderPermits();
+}catch(e){alert("خطأ تحميل البيانات: "+e.message);}
 }
 
-function renderBanners() {
-  const rB = document.getElementById("roleBanner"), tB = document.getElementById("teamBanner"), aB = document.getElementById("techAlertBanner");
-  rB.classList.add("hidden"); tB.classList.add("hidden"); aB.classList.add("hidden");
-  if (currentUser.role === "technician") {
-    const rules = getFixed("entry_instructions");
-    tB.innerHTML = `<h3 class="font-bold text-amber-900 mb-1">تعليمات دخول العمل للفنيين (1-10)</h3><ul class="text-xs text-amber-950 space-y-1">${rules.map((x,i)=>`<li>${i+1}. ${x}</li>`).join("")}</ul>`;
-    tB.classList.remove("hidden");
-    const hasP = permits.some(p => p.status === "active" && workers.some(w => w.permit_id === p.id && Number(w.worker_id) === Number(currentUser.id) && !w.safety_conditions_accepted));
-    if (hasP) { aB.innerHTML = `<b>تنبيه للفني:</b> لديك تصريح نشط، اقرأ التعليمات وامضِ قبل بدء العمل.`; aB.classList.remove("hidden"); }
-  } else {
-    const decl = getDeclaration(currentUser.role);
-    if (decl) {
-      rB.innerHTML = `<h3 class="font-bold text-blue-900 mb-1">إقرار ${ROLE_NAMES[currentUser.role] || ""}:</h3><p class="text-xs text-blue-950">${decl}</p>`;
-      rB.classList.remove("hidden");
-    }
-  }
+function renderBanners(){
+const rB=document.getElementById("roleBanner"),tB=document.getElementById("teamBanner"),aB=document.getElementById("techAlertBanner");
+rB.classList.add("hidden");tB.classList.add("hidden");aB.classList.add("hidden");
+if(currentUser.role==="technician"){
+const rules=getFixed("entry_instructions");
+tB.innerHTML=`<h3 class="font-bold text-amber-900 mb-1">تعليمات دخول العمل للفنيين (1-10)</h3><ul class="text-xs text-amber-950 space-y-1">${rules.map((x,i)=>`<li>${i+1}. ${x}</li>`).join("")}</ul>`;
+tB.classList.remove("hidden");
+}else{
+const d=getDecl(currentUser.role);
+if(d){rB.innerHTML=`<h3 class="font-bold text-blue-900 mb-1">إقرار ${ROLE_NAMES[currentUser.role]}:</h3><p class="text-xs text-blue-950">${d}</p>`;rB.classList.remove("hidden");}
+}
 }
 
-function getVisiblePermits() {
-  const r = currentUser.role, id = Number(currentUser.id);
-  if (r === "admin" || r === "safety_engineer") return permits;
-  if (r === "mechanical_engineer") return permits.filter(p => Number(p.assigned_mech_eng_id) === id);
-  if (r === "electrical_engineer") return permits.filter(p => Number(p.assigned_elec_eng_id) === id);
-  if (r === "mechanical_supervisor" || r === "electrical_supervisor") {
-    // المشرف لا يرى التصريح إلا بعد انتهاء المهندسين
-    return permits.filter(p => p.status === "pending_supervisors" && (Number(p.assigned_mech_sup_id) === id || Number(p.assigned_elec_sup_id) === id));
-  }
-  if (r === "technician") return permits.filter(p => p.status === "active" && workers.some(w => w.permit_id === p.id && Number(w.worker_id) === id));
-  return [];
+/* ====== حساب حالة الخروج والقفل ====== */
+function getClosureState(p){
+const pw=workers.filter(w=>w.permit_id===p.id);
+const techsPending=pw.filter(w=>!w.exit_signature_url);
+const techsDone=pw.filter(w=>w.exit_signature_url);
+const clApp=approvals.filter(a=>a.permit_id===p.id&&a.phase==="closure");
+const supsDone=clApp.filter(a=>a.role_required==="mechanical_supervisor"||a.role_required==="electrical_supervisor");
+const engsDone=clApp.filter(a=>a.role_required==="mechanical_engineer"||a.role_required==="electrical_engineer");
+const supRoles=["mechanical_supervisor","electrical_supervisor"];
+const engRoles=["mechanical_engineer","electrical_engineer"];
+const supsPending=supRoles.filter(r=>!supsDone.some(a=>a.role_required===r));
+const engsPending=engRoles.filter(r=>!engsDone.some(a=>a.role_required===r));
+const safetyClosed=closures.some(c=>c.permit_id===p.id);
+return {pw,techsPending,techsDone,supsDone,supsPending,engsDone,engsPending,safetyClosed};
 }
 
-function canAct(p) {
-  const r = currentUser.role, id = Number(currentUser.id);
-  if (r === "mechanical_engineer" && p.status === "pending_mechanical_engineer" && Number(p.assigned_mech_eng_id) === id) return true;
-  if (r === "electrical_engineer" && p.status === "pending_electrical_engineer" && Number(p.assigned_elec_eng_id) === id) return true;
-  if (r === "mechanical_supervisor" && p.status === "pending_supervisors" && Number(p.assigned_mech_sup_id) === id)
-    return !approvals.some(a => a.permit_id === p.id && a.role_required === r);
-  if (r === "electrical_supervisor" && p.status === "pending_supervisors" && Number(p.assigned_elec_sup_id) === id)
-    return !approvals.some(a => a.permit_id === p.id && a.role_required === r);
-  if ((r === "safety_engineer" || r === "admin") && p.status === "pending_final_safety") return true;
-  return false;
+/* ====== التصاريح الظاهرة ====== */
+function getVisiblePermits(){
+const r=currentUser.role,id=Number(currentUser.id);
+if(r==="admin"||r==="safety_engineer")return permits;
+if(r==="mechanical_engineer")return permits.filter(p=>Number(p.assigned_mech_eng_id)===id||["active","pending_closure","closed"].includes(p.status));
+if(r==="electrical_engineer")return permits.filter(p=>Number(p.assigned_elec_eng_id)===id||["active","pending_closure","closed"].includes(p.status));
+if(r==="mechanical_supervisor"||r==="electrical_supervisor"){
+return permits.filter(p=>p.status==="pending_supervisors"||["active","pending_closure","closed"].includes(p.status));
+}
+if(r==="technician")return permits.filter(p=>["active","pending_closure","closed"].includes(p.status)&&workers.some(w=>w.permit_id===p.id&&Number(w.worker_id)===id));
+return [];
 }
 
-function renderPermits() {
-  const box = document.getElementById("permitsList"); box.innerHTML = "";
-  const list = getVisiblePermits();
-  if (!list.length) { box.innerHTML = `<div class="bg-white p-6 rounded-xl text-center text-slate-500">لا توجد تصاريح متاحة لك حالياً</div>`; return; }
-  const isMgr = currentUser.role === "admin" || currentUser.role === "safety_engineer";
-
-  list.forEach(p => {
-    const pw = workers.filter(w => w.permit_id === p.id);
-    const pa = approvals.filter(a => a.permit_id === p.id);
-    const can = canAct(p);
-    const canAssign = can || isMgr;
-    const canClose = isMgr && p.status === "active";
-    const myTechPending = pw.filter(w => Number(w.worker_id) === Number(currentUser.id) && !w.safety_conditions_accepted);
-    const canTechSign = currentUser.role === "technician" && p.status === "active" && myTechPending.length > 0;
-
-    const div = document.createElement("div");
-    div.className = "bg-white p-4 rounded-xl shadow space-y-2 border-r-4 border-emerald-600";
-    div.innerHTML = `
-      <div class="flex flex-wrap justify-between items-start gap-2">
-        <div>
-          <h3 class="font-bold text-lg">${p.permit_no} - ${p.location} ${p.train_no ? "| قطار: " + p.train_no : ""}</h3>
-          <p class="text-sm text-slate-600">${p.work_description}</p>
-        </div>
-        <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">${STATUS_NAMES[p.status] || p.status}</span>
-      </div>
-      <div class="text-xs text-slate-500">الفنيون: ${pw.map(w => w.worker_name + (w.safety_conditions_accepted ? " (وافق)" : " (بانتظار)")).join(" ، ") || "لا يوجد"}</div>
-      ${isMgr && p.internal_notes ? `<div class="bg-yellow-50 border border-yellow-300 p-2 rounded text-xs text-yellow-900"><b>ملاحظة داخلية (لا تظهر بالتقرير):</b> ${p.internal_notes}</div>` : ""}
-      <div class="flex flex-wrap gap-2 pt-2">
-        ${can ? `<button type="button" onclick="openApprove(${p.id})" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm font-bold">قراءة الإقرار والموافقة بالإمضاء</button>` : ""}
-        ${canAssign ? `<button type="button" onclick="openAssignTech(${p.id})" class="bg-sky-600 text-white px-3 py-1.5 rounded text-sm font-bold">تحديد الفنيين</button>` : ""}
-        ${canTechSign ? `<button type="button" onclick="openTechSign(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-bold">قراءة التعليمات والإمضاء للبدء</button>` : ""}
-        ${canClose ? `<button type="button" onclick="openClosure(${p.id})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-sm font-bold">إنهاء التصريح وإغلاقه</button>` : ""}
-        <button type="button" onclick="openPrintView(${p.id})" class="bg-slate-700 text-white px-3 py-1.5 rounded text-sm">معاينة وتصدير PDF / Word</button>
-        ${isMgr ? `<button type="button" onclick="deletePermit(${p.id})" class="bg-red-600 text-white px-3 py-1.5 rounded text-sm">حذف</button>` : ""}
-      </div>`;
-    box.appendChild(div);
-  });
+function canInitialAct(p){
+const r=currentUser.role,id=Number(currentUser.id);
+if(r==="mechanical_engineer"&&p.status==="pending_mechanical_engineer"&&Number(p.assigned_mech_eng_id)===id)return {ok:true};
+if(r==="electrical_engineer"&&p.status==="pending_electrical_engineer"&&Number(p.assigned_elec_eng_id)===id)return {ok:true};
+if(r==="mechanical_supervisor"&&p.status==="pending_supervisors"&&Number(p.assigned_mech_sup_id)===id&&!approvals.some(a=>a.permit_id===p.id&&a.phase!=="closure"&&a.role_required===r))return {ok:true};
+if(r==="electrical_supervisor"&&p.status==="pending_supervisors"&&Number(p.assigned_elec_sup_id)===id&&!approvals.some(a=>a.permit_id===p.id&&a.phase!=="closure"&&a.role_required===r))return {ok:true};
+if((r==="safety_engineer"||r==="admin")&&p.status==="pending_final_safety")return {ok:true};
+return {ok:false};
 }
 
-/* ====== إنشاء تصريح جديد ====== */
-function showCreateModal() {
-  document.getElementById("cPermitNo").value = "CWP-" + new Date().getFullYear() + "-" + String(permits.length + 1).padStart(3,"0");
-  document.getElementById("cDate").value = new Date().toISOString().slice(0,10);
-  document.getElementById("cDesc").value = "";
-  document.getElementById("cTrain").value = "";
-  document.getElementById("cTrack").value = "";
-  document.getElementById("cFromDate").value = new Date().toISOString().slice(0,10);
-  document.getElementById("cFromTime").value = "08:00";
-  document.getElementById("cToDate").value = new Date().toISOString().slice(0,10);
-  document.getElementById("cToTime").value = "17:00";
-  document.getElementById("cInternalNotes").value = "";
+function renderPermits(){
+const box=document.getElementById("permitsList");box.innerHTML="";
+const list=getVisiblePermits();
+if(!list.length){box.innerHTML=`<div class="bg-white p-6 rounded-xl text-center text-slate-500">لا توجد تصاريح متاحة لك حالياً</div>`;return;}
+const isMgr=currentUser.role==="admin"||currentUser.role==="safety_engineer";
 
-  // ملء قوائم المهندسين والمشرفين
-  const fill = (id, role) => {
-    const s = document.getElementById(id); s.innerHTML = "";
-    profilesList.filter(u => u.role === role).forEach(u => s.innerHTML += `<option value="${u.id}">${u.full_name} (${u.username})</option>`);
-  };
-  fill("cMechEng", "mechanical_engineer"); fill("cElecEng", "electrical_engineer");
-  fill("cMechSup", "mechanical_supervisor"); fill("cElecSup", "electrical_supervisor");
+list.forEach(p=>{
+const st=getClosureState(p);
+const initAct=canInitialAct(p);
+const pw=st.pw;
+const myTech=currentUser.role==="technician"?pw.find(w=>Number(w.worker_id)===Number(currentUser.id)):null;
+const isActivePhase=["active","pending_closure","closed"].includes(p.status);
 
-  // الاحتياطات
-  const pBox = document.getElementById("cPrecautions"); pBox.innerHTML = "";
-  getFixed("precautions").forEach((t, idx) => {
-    pBox.innerHTML += `<div class="flex justify-between items-center border-b py-1 text-xs gap-2">
-      <span>${idx+1}. ${t}</span>
-      <span class="flex gap-2 shrink-0">
-        <label><input type="radio" name="prec_${idx}" value="Yes" checked> Yes</label>
-        <label><input type="radio" name="prec_${idx}" value="No"> No</label>
-        <label><input type="radio" name="prec_${idx}" value="N/A"> N/A</label>
-      </span></div>`;
-  });
-
-  // PPE
-  const ppeBox = document.getElementById("cPPE"); ppeBox.innerHTML = "";
-  getFixed("ppe").forEach((t, idx) => {
-    ppeBox.innerHTML += `<div class="flex flex-wrap justify-between items-center border-b py-1 text-xs gap-1">
-      <label class="font-semibold"><input type="checkbox" id="ppe_used_${idx}" class="ppe-used"> ${t}</label>
-      <div class="flex gap-2 items-center">
-        <select id="ppe_cond_${idx}" class="border rounded p-0.5 text-xs"><option value="Good">Good Condition</option><option value="Bad">Not Good</option></select>
-        <input id="ppe_note_${idx}" type="text" placeholder="ملاحظات" class="border rounded p-0.5 text-xs w-24">
-      </div></div>`;
-  });
-
-  document.getElementById("cEntryInst").value = getFixed("entry_instructions").map((x,i)=>`${i+1}. ${x}`).join("\n");
-  document.getElementById("createModal").classList.remove("hidden");
-  document.getElementById("createModal").classList.add("flex");
+// حالة قفل الخروج للدور الحالي
+let closureLockMsg="", canSignExit=false;
+if(isActivePhase&&p.status!=="closed"){
+if(currentUser.role==="technician"){
+if(myTech&&!myTech.exit_signature_url){canSignExit=true;}else if(myTech&&myTech.exit_signature_url){closureLockMsg="تم توقيع خروجك بالفعل.";}
+}else if(currentUser.role==="mechanical_supervisor"||currentUser.role==="electrical_supervisor"){
+const already=st.supsDone.some(a=>a.role_required===currentUser.role);
+if(already)closureLockMsg="تم توقيع خروجك بالفعل.";
+else if(st.techsPending.length>0)closureLockMsg="مقفول: لا يمكن للمشرفين الإمضاء قبل خروج جميع الفنيين. متبقي: "+st.techsPending.map(w=>w.worker_name).join(" ، ");
+else canSignExit=true;
+}else if(currentUser.role==="mechanical_engineer"||currentUser.role==="electrical_engineer"){
+const already=st.engsDone.some(a=>a.role_required===currentUser.role);
+if(already)closureLockMsg="تم توقيع خروجك بالفعل.";
+else if(st.techsPending.length>0)closureLockMsg="مقفول: بانتظار خروج الفنيين: "+st.techsPending.map(w=>w.worker_name).join(" ، ");
+else if(st.supsPending.length>0)closureLockMsg="مقفول: بانتظار توقيع المشرفين: "+st.supsPending.map(r=>ROLE_ABBR[r]).join(" ، ");
+else canSignExit=true;
 }
-function closeCreateModal() {
-  document.getElementById("createModal").classList.add("hidden");
-  document.getElementById("createModal").classList.remove("flex");
 }
 
-async function submitNewPermit() {
-  try {
-    const workTypes = Array.from(document.querySelectorAll(".c-work-type:checked")).map(cb => cb.value);
-    if (!workTypes.length) { alert("اختر نوع التصريح (ROOF / INTERIOR / UNDERFRAME / MANUAL CLEANING)"); return; }
+const div=document.createElement("div");
+div.className="bg-white p-4 rounded-xl shadow space-y-2 border-r-4 border-emerald-600";
+div.innerHTML=`
+<div class="flex flex-wrap justify-between items-start gap-2">
+<div><h3 class="font-bold text-lg">${p.permit_no} - ${p.location} ${p.train_no?"| قطار: "+p.train_no:""}</h3><p class="text-sm text-slate-600">${p.work_description}</p></div>
+<span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">${STATUS_NAMES[p.status]||p.status}</span>
+</div>
 
-    const precautions = getFixed("precautions").map((t, idx) => ({
-      text: t,
-      value: (document.querySelector(`input[name="prec_${idx}"]:checked`) || {}).value || "Yes"
-    }));
-    const ppe = getFixed("ppe").map((t, idx) => ({
-      text: t,
-      used: document.getElementById(`ppe_used_${idx}`).checked,
-      condition: document.getElementById(`ppe_cond_${idx}`).value,
-      note: document.getElementById(`ppe_note_${idx}`).value.trim()
-    }));
+<div class="text-xs bg-slate-50 p-2 rounded border space-y-1">
+<div><b>حالة الفنيين (خروج):</b> مضى (${st.techsDone.length}/${st.pw.length}) ${st.techsPending.length?`| لم يمضِ: <span class="text-red-700 font-bold">${st.techsPending.map(w=>w.worker_name).join(" ، ")}</span>`:`| <span class="text-green-700 font-bold">الكل مضى ✔</span>`}</div>
+<div><b>المشرفون (خروج):</b> ${st.supsDone.length?st.supsDone.map(a=>a.approver_name).join(" ، "):"لم يمضوا بعد"} ${st.supsPending.length&&st.techsPending.length===0?`| متبقي: ${st.supsPending.map(r=>ROLE_ABBR[r]).join(" ، ")}`:""}</div>
+<div><b>المهندسون (خروج):</b> ${st.engsDone.length?st.engsDone.map(a=>a.approver_name).join(" ، "):"لم يمضوا بعد"} ${st.engsPending.length&&st.techsPending.length===0&&st.supsPending.length===0?`| متبقي: ${st.engsPending.map(r=>ROLE_ABBR[r]).join(" ، ")}`:""}</div>
+</div>
 
-    const payload = {
-      permit_no: document.getElementById("cPermitNo").value.trim(),
-      work_date: document.getElementById("cDate").value,
-      work_description: document.getElementById("cDesc").value.trim(),
-      train_no: document.getElementById("cTrain").value.trim(),
-      track_no: document.getElementById("cTrack").value.trim(),
-      work_types: workTypes,
-      location: workTypes[0] || "interior",
-      location_details: document.getElementById("cLocDetails").value.trim(),
-      work_type: workTypes.join(", "),
-      duration_from_date: document.getElementById("cFromDate").value,
-      duration_from_time: document.getElementById("cFromTime").value,
-      duration_to_date: document.getElementById("cToDate").value,
-      duration_to_time: document.getElementById("cToTime").value,
-      isolation_data: {
-        elec: document.getElementById("isoElec").checked,
-        mech: document.getElementById("isoMech").checked,
-        pneu: document.getElementById("isoPneu").checked,
-        loto1: document.getElementById("loto1").value.trim(),
-        loto2: document.getElementById("loto2").value.trim(),
-        loto3: document.getElementById("loto3").value.trim(),
-        isolated_by: document.getElementById("isoBy").value.trim()
-      },
-      precautions_data: precautions,
-      ppe_data: ppe,
-      safety_instructions: document.getElementById("cEntryInst").value.trim(),
-      internal_notes: document.getElementById("cInternalNotes").value.trim(),
-      status: "pending_mechanical_engineer",
-      created_by: currentUser.id,
-      assigned_mech_eng_id: Number(document.getElementById("cMechEng").value),
-      assigned_elec_eng_id: Number(document.getElementById("cElecEng").value),
-      assigned_mech_sup_id: Number(document.getElementById("cMechSup").value),
-      assigned_elec_sup_id: Number(document.getElementById("cElecSup").value),
-      is_locked: true
-    };
+${isMgr&&p.internal_notes?`<div class="bg-yellow-50 border border-yellow-300 p-2 rounded text-xs text-yellow-900"><b>ملاحظة داخلية (لا تظهر بالتقرير):</b> ${p.internal_notes}</div>`:""}
+${closureLockMsg?`<div class="bg-red-50 border border-red-300 text-red-800 text-xs p-2 rounded"><b>سبب عدم فتح الإمضاء:</b> ${closureLockMsg}</div>`:""}
 
-    const { data: ins, error } = await db.from("permits").insert([payload]).select().single();
-    if (error) throw error;
-
-    logAction("CREATE_PERMIT", `Permit ${payload.permit_no}`);
-    closeCreateModal();
-    await refreshData();
-    alert("تم إنشاء التصريح وإرساله لمهندس الميكانيكا.");
-  } catch (e) { alert("خطأ في إنشاء التصريح: " + e.message); }
-}
-
-/* ====== تحديد الفنيين (حسب الفريق والمكان) ====== */
-let assignPid = null;
-function openAssignTech(pid) {
-  assignPid = pid;
-  const p = permits.find(x => x.id === pid);
-  const team = currentUser.role === "mechanical_engineer" || currentUser.role === "mechanical_supervisor" ? "mechanical"
-             : currentUser.role === "electrical_engineer" || currentUser.role === "electrical_supervisor" ? "electrical" : "all";
-  const areaSel = document.getElementById("assignArea");
-  areaSel.value = p.location || "interior";
-  renderAssignList(team);
-  document.getElementById("assignModal").classList.remove("hidden");
-  document.getElementById("assignModal").classList.add("flex");
-}
-function renderAssignList(team) {
-  const area = document.getElementById("assignArea").value;
-  const box = document.getElementById("assignList"); box.innerHTML = "";
-  const existing = workers.filter(w => w.permit_id === assignPid).map(w => Number(w.worker_id));
-  let list = profilesList.filter(u => u.role === "technician");
-  if (team !== "all") list = list.filter(u => u.team === team);
-  list = list.filter(u => !u.work_area || u.work_area === area || area === "all");
-  if (!list.length) { box.innerHTML = `<div class="text-xs text-slate-500">لا يوجد فنيين مطابقين</div>`; return; }
-  list.forEach(t => {
-    box.innerHTML += `<label class="flex items-center gap-2 border rounded p-2 text-sm">
-      <input type="checkbox" value="${t.id}" data-name="${t.full_name}" data-team="${t.team}" class="assign-cb" ${existing.includes(Number(t.id)) ? "checked" : ""}>
-      ${t.full_name} (${t.username}) - ${TEAM_NAMES[t.team]||t.team}
-    </label>`;
-  });
-}
-function closeAssignModal() {
-  document.getElementById("assignModal").classList.add("hidden");
-  document.getElementById("assignModal").classList.remove("flex");
-}
-async function saveAssignedTech() {
-  try {
-    const cbs = Array.from(document.querySelectorAll(".assign-cb:checked"));
-    await db.from("permit_workers").delete().eq("permit_id", assignPid);
-    for (const cb of cbs) {
-      await db.from("permit_workers").insert([{
-        permit_id: assignPid, worker_id: Number(cb.value),
-        worker_name: cb.dataset.name, team: cb.dataset.team,
-        safety_conditions_accepted: false
-      }]);
-    }
-    closeAssignModal(); await refreshData();
-  } catch (e) { alert("خطأ: " + e.message); }
-}
-
-/* ====== الإقرار والموافقة والإمضاء ====== */
-async function openApprove(pid) {
-  if (!confirm(getDeclaration(currentUser.role) + "\n\nهل توافق وتلتزم بالإقرار وتوقع؟")) return;
-  const official = prompt("ملاحظات رسمية (تظهر في التقرير) - اختياري:") || "";
-  const internal = prompt("ملاحظة داخلية (لا تظهر في التقرير نهائياً) - اختياري:") || "";
-  startCrop(async (blob) => {
-    try {
-      const url = await uploadSig(blob);
-      const p = permits.find(x => x.id === pid);
-      await db.from("permit_approvals").insert([{
-        permit_id: pid, step_order: 1, role_required: currentUser.role,
-        approver_id: currentUser.id, approver_name: currentUser.full_name,
-        decision: "approved", comments: official, internal_note: internal,
-        signature_url: url, signed_at: new Date().toISOString()
-      }]);
-      let ns = p.status;
-      if (p.status === "pending_mechanical_engineer") ns = "pending_electrical_engineer";
-      else if (p.status === "pending_electrical_engineer") ns = "pending_supervisors";
-      else if (p.status === "pending_supervisors") {
-        const sups = approvals.filter(a => a.permit_id === pid && (a.role_required === "mechanical_supervisor" || a.role_required === "electrical_supervisor"));
-        const hm = sups.some(a => a.role_required === "mechanical_supervisor") || currentUser.role === "mechanical_supervisor";
-        const he = sups.some(a => a.role_required === "electrical_supervisor") || currentUser.role === "electrical_supervisor";
-        if (hm && he) ns = "pending_final_safety";
-      } else if (p.status === "pending_final_safety") ns = "active";
-      await db.from("permits").update({status: ns}).eq("id", pid);
-      logAction("APPROVE", `Permit ${p.permit_no} by ${currentUser.full_name}`);
-      await refreshData();
-    } catch (e) { alert("خطأ: " + e.message); }
-  });
-}
-
-async function openTechSign(pid) {
-  const rules = getFixed("entry_instructions").map((x,i)=>`${i+1}. ${x}`).join("\n");
-  if (!confirm("تعليمات دخول العمل للفنيين:\n\n" + rules + "\n\nهل توافق على الالتزام بها وتبدأ العمل؟")) return;
-  startCrop(async (blob) => {
-    try {
-      const url = await uploadSig(blob);
-      const tw = workers.filter(w => w.permit_id === pid && Number(w.worker_id) === Number(currentUser.id) && !w.safety_conditions_accepted);
-      for (const w of tw) {
-        await db.from("permit_workers").update({ safety_conditions_accepted: true, signature_url: url, accepted_at: new Date().toISOString() }).eq("id", w.id);
-      }
-      await refreshData();
-    } catch (e) { alert("خطأ: " + e.message); }
-  });
-}
-
-async function openClosure(pid) {
-  const rules = getFixed("completion_instructions").map((x,i)=>`${i+1}. ${x}`).join("\n");
-  if (!confirm("تعليمات انتهاء العمل:\n\n" + rules + "\n\nهل تأكدت من انتهاء العمل وتأمين الموقع؟")) return;
-  const inst = prompt("تعليمات وملاحظات الخروج (تظهر في التقرير):") || "تم إنهاء العمل وتأمين الموقع";
-  startCrop(async (blob) => {
-    try {
-      const url = await uploadSig(blob);
-      await db.from("permit_closures").insert([{
-        permit_id: pid, closure_instructions: inst, decision: "approved",
-        approver_id: currentUser.id, approver_name: currentUser.full_name,
-        signature_url: url, signed_at: new Date().toISOString()
-      }]);
-      await db.from("permits").update({
-        status: "closed", closure_safety_instructions: inst,
-        exit_signature_url: url, exit_signed_by: currentUser.id, exit_signed_at: new Date().toISOString()
-      }).eq("id", pid);
-      await refreshData();
-    } catch (e) { alert("خطأ: " + e.message); }
-  });
-}
-
-async function deletePermit(pid) {
-  if (!confirm("تأكيد حذف التصريح نهائياً بكل بياناته؟")) return;
-  await db.from("permit_workers").delete().eq("permit_id", pid);
-  await db.from("permit_approvals").delete().eq("permit_id", pid);
-  await db.from("permit_closures").delete().eq("permit_id", pid);
-  await db.from("permits").delete().eq("id", pid);
-  logAction("DELETE_PERMIT", `ID ${pid}`);
-  await refreshData();
-}
-
-/* ====== قص الإمضاء من صورة أو كاميرا ====== */
-function startCrop(cb) {
-  pendingAction = cb;
-  const inp = document.createElement("input");
-  inp.type = "file"; inp.accept = "image/*";
-  inp.onchange = (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    const rd = new FileReader();
-    rd.onload = (ev) => {
-      const img = new Image();
-      img.onload = () => {
-        cropperImage = img; cropRect = {x:.2, y:.2, w:.6, h:.6};
-        drawCrop();
-        document.getElementById("cropModal").classList.remove("hidden");
-        document.getElementById("cropModal").classList.add("flex");
-      };
-      img.src = ev.target.result;
-    };
-    rd.readAsDataURL(f);
-  };
-  inp.click();
-}
-function drawCrop() {
-  const c = document.getElementById("cropCanvas"), ctx = c.getContext("2d");
-  ctx.clearRect(0,0,c.width,c.height); ctx.drawImage(cropperImage,0,0,c.width,c.height);
-  ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 3;
-  ctx.strokeRect(cropRect.x*c.width, cropRect.y*c.height, cropRect.w*c.width, cropRect.h*c.height);
-}
-document.addEventListener("DOMContentLoaded", () => {
-  const c = document.getElementById("cropCanvas"); let drag=false, sx=0, sy=0;
-  const pos = (e) => { const r=c.getBoundingClientRect(), cx=e.touches?e.touches[0].clientX:e.clientX, cy=e.touches?e.touches[0].clientY:e.clientY; return {x:(cx-r.left)/r.width, y:(cy-r.top)/r.height}; };
-  c.addEventListener("mousedown", e => { drag=true; const p=pos(e); sx=p.x; sy=p.y; });
-  c.addEventListener("mousemove", e => { if(!drag) return; const p=pos(e); cropRect={x:Math.min(sx,p.x),y:Math.min(sy,p.y),w:Math.abs(p.x-sx),h:Math.abs(p.y-sy)}; drawCrop(); });
-  window.addEventListener("mouseup", ()=>drag=false);
-  c.addEventListener("touchstart", e => { e.preventDefault(); drag=true; const p=pos(e); sx=p.x; sy=p.y; });
-  c.addEventListener("touchmove", e => { e.preventDefault(); if(!drag) return; const p=pos(e); cropRect={x:Math.min(sx,p.x),y:Math.min(sy,p.y),w:Math.abs(p.x-sx),h:Math.abs(p.y-sy)}; drawCrop(); });
-  c.addEventListener("touchend", ()=>drag=false);
+<div class="flex flex-wrap gap-2 pt-2">
+${initAct.ok?`<button type="button" onclick="openApprove(${p.id})" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm font-bold">قراءة الإقرار والموافقة بالإمضاء</button>`:""}
+${canSignExit?`<button type="button" onclick="signExit(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-bold">${currentUser.role==="technician"?"إمضاء خروج الفني":"إمضاء خروج "+ROLE_ABBR[currentUser.role]}</button>`:""}
+${(isMgr||initAct.ok)?`<button type="button" onclick="openAssignTech(${p.id})" class="bg-sky-600 text-white px-3 py-1.5 rounded text-sm font-bold">تحديد الفنيين</button>`:""}
+${isMgr&&p.status!=="closed"?`<button type="button" onclick="openProxySign(${p.id})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-sm font-bold">توقيع بالنيابة / فحص وإغلاق السلامة</button>`:""}
+<button type="button" onclick="openPrintView(${p.id})" class="bg-slate-700 text-white px-3 py-1.5 rounded text-sm">معاينة وتصدير PDF / Word</button>
+${isMgr?`<button type="button" onclick="deletePermit(${p.id})" class="bg-red-600 text-white px-3 py-1.5 rounded text-sm">حذف</button>`:""}
+</div>`;
+box.appendChild(div);
 });
-function closeCrop() { document.getElementById("cropModal").classList.add("hidden"); document.getElementById("cropModal").classList.remove("flex"); }
-async function confirmCrop() {
-  if (!cropperImage) return;
-  const off = document.createElement("canvas");
-  off.width = Math.max(100, Math.round(cropRect.w * cropperImage.width));
-  off.height = Math.max(50, Math.round(cropRect.h * cropperImage.height));
-  off.getContext("2d").drawImage(cropperImage, cropRect.x*cropperImage.width, cropRect.y*cropperImage.height, cropRect.w*cropperImage.width, cropRect.h*cropperImage.height, 0, 0, off.width, off.height);
-  off.toBlob(async (blob) => { closeCrop(); if (pendingAction) await pendingAction(blob); }, "image/png");
-}
-async function uploadSig(blob) {
-  const name = "sig_" + Date.now() + "_" + Math.random().toString(36).slice(2) + ".png";
-  const { error } = await db.storage.from("signatures").upload(name, blob, { contentType: "image/png" });
-  if (error) throw error;
-  return db.storage.from("signatures").getPublicUrl(name).data.publicUrl;
 }
 
-/* ====== التقرير الرسمي المطابق للفورم ====== */
-function buildReport(pid) {
-  const p = permits.find(x => x.id === pid);
-  const pw = workers.filter(w => w.permit_id === pid);
-  const pa = approvals.filter(a => a.permit_id === pid);
-  const pc = closures.filter(c => c.permit_id === pid);
+/* ====== إنشاء تصريح ====== */
+function showCreateModal(){
+document.getElementById("cPermitNo").value="CWP-"+new Date().getFullYear()+"-"+String(permits.length+1).padStart(3,"0");
+document.getElementById("cDate").value=new Date().toISOString().slice(0,10);
+document.getElementById("cDesc").value="";document.getElementById("cTrain").value="";document.getElementById("cTrack").value="";
+document.getElementById("cFromDate").value=new Date().toISOString().slice(0,10);document.getElementById("cFromTime").value="08:00";
+document.getElementById("cToDate").value=new Date().toISOString().slice(0,10);document.getElementById("cToTime").value="17:00";
+document.getElementById("cInternalNotes").value="";
+const fill=(id,role)=>{const s=document.getElementById(id);s.innerHTML="";profilesList.filter(u=>u.role===role).forEach(u=>s.innerHTML+=`<option value="${u.id}">${u.full_name} (${u.username})</option>`);};
+fill("cMechEng","mechanical_engineer");fill("cElecEng","electrical_engineer");fill("cMechSup","mechanical_supervisor");fill("cElecSup","electrical_supervisor");
+const pBox=document.getElementById("cPrecautions");pBox.innerHTML="";
+getFixed("precautions").forEach((t,i)=>{pBox.innerHTML+=`<div class="flex justify-between items-center border-b py-1 text-xs gap-2"><span>${i+1}. ${t}</span><span class="flex gap-2 shrink-0"><label><input type="radio" name="prec_${i}" value="Yes" checked>Yes</label><label><input type="radio" name="prec_${i}" value="No">No</label><label><input type="radio" name="prec_${i}" value="N/A">N/A</label></span></div>`;});
+const ppeBox=document.getElementById("cPPE");ppeBox.innerHTML="";
+getFixed("ppe").forEach((t,i)=>{ppeBox.innerHTML+=`<div class="flex flex-wrap justify-between items-center border-b py-1 text-xs gap-1"><label class="font-semibold"><input type="checkbox" id="ppe_used_${i}" class="ppe-used"> ${t}</label><div class="flex gap-2 items-center"><select id="ppe_cond_${i}" class="border rounded p-0.5 text-xs"><option value="Good">Good</option><option value="Bad">Not Good</option></select><input id="ppe_note_${i}" placeholder="ملاحظات" class="border rounded p-0.5 text-xs w-24"></div></div>`;});
+document.getElementById("cEntryInst").value=getFixed("entry_instructions").map((x,i)=>`${i+1}. ${x}`).join("\n");
+document.getElementById("createModal").classList.remove("hidden");document.getElementById("createModal").classList.add("flex");
+}
+function closeCreateModal(){document.getElementById("createModal").classList.add("hidden");document.getElementById("createModal").classList.remove("flex");}
 
-  const getSig = (role) => {
-    const a = pa.find(x => x.role_required === role);
-    return a ? { name: a.approver_name, time: a.signed_at ? new Date(a.signed_at).toLocaleTimeString("ar-EG") : "", url: a.signature_url || "" } : { name: "", time: "", url: "" };
-  };
-  const mechEng = getSig("mechanical_engineer"), elecEng = getSig("electrical_engineer");
-  const mechSup = getSig("mechanical_supervisor"), elecSup = getSig("electrical_supervisor");
-  const safety = getSig("safety_engineer");
-  const clo = pc[0] || null;
-
-  const sigCell = (s) => `<td><div class="sig-box">${s.url ? `<img src="${s.url}"/>` : ""}</div><div style="font-size:10px">${s.name || ""}</div><div style="font-size:9px">${s.time || ""}</div></td>`;
-
-  const precautionsRows = (p.precautions_data || []).map((r, i) => `
-    <tr>
-      <td style="text-align:right">${i+1}. ${r.text}</td>
-      <td>${r.value === "Yes" ? "✔" : ""}</td>
-      <td>${r.value === "No" ? "✔" : ""}</td>
-      <td>${r.value === "N/A" ? "✔" : ""}</td>
-    </tr>`).join("");
-
-  const ppeRows = (p.ppe_data || []).map((r, i) => `
-    <tr>
-      <td style="text-align:right">${r.text}</td>
-      <td>${r.used ? "✔" : ""}</td>
-      <td>${r.condition === "Good" ? "Good / نعم" : "Not Good / لا"}</td>
-      <td style="text-align:right">${r.note || ""}</td>
-    </tr>`).join("");
-
-  const workerRows = Array.from({length: 28}).map((_, i) => {
-    const w = pw[i];
-    return `<tr>
-      <td>${i+1}</td>
-      <td>${w ? w.worker_name : ""}</td>
-      <td>${w && w.signature_url ? `<img src="${w.signature_url}" style="max-height:24px"/>` : ""}</td>
-    </tr>`;
-  }).join("");
-
-  return `
-  <div class="bg-white p-4 text-right" id="reportDoc" style="width:100%; font-family:Arial,sans-serif; direction:rtl;">
-    <!-- PAGE 1 -->
-    <div class="page-break">
-      <div class="flex justify-between items-center border-b-2 border-slate-800 pb-1 mb-2">
-        <div style="direction:ltr; text-align:left;"><img src="${LOGO_URL}" style="height:42px" onerror="this.style.display='none'"/></div>
-        <div class="text-center"><h1 class="font-bold text-base">COLD WORK PERMIT FORM / تصريح عمل</h1></div>
-        <div style="width:90px"></div>
-      </div>
-
-      <div class="flex justify-between text-xs font-bold mb-1 border p-1">
-        <div>Permit Number: <u>${p.permit_no}</u></div>
-        <div>Date / التاريخ: <u>${p.work_date || ""}</u></div>
-        <div>Train/Coach: <u>${p.train_no || ""}</u></div>
-        <div>Track no.: <u>${p.track_no || ""}</u></div>
-      </div>
-
-      <div class="mb-2">
-        <div class="font-bold text-xs mb-1">1) Description of Work: / وصف العمل</div>
-        <div class="border p-1 text-xs mb-1">${p.work_description || ""}</div>
-        <div class="flex justify-around text-xs font-bold border p-1">
-          <span>ROOF WORK ${(p.work_types||[]).includes("ROOF WORK") ? "☑" : "☐"}</span>
-          <span>INTERIOR WORK ${(p.work_types||[]).includes("INTERIOR WORK") ? "☑" : "☐"}</span>
-          <span>UNDERFRAME WORK ${(p.work_types||[]).includes("UNDERFRAME WORK") ? "☑" : "☐"}</span>
-          <span>MANUAL CLEANING ${(p.work_types||[]).includes("MANUAL CLEANING") ? "☑" : "☐"}</span>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-2 gap-2 mb-2">
-        <table class="form-table">
-          <thead><tr><th>No</th><th>Name / الاسم</th><th>Signature / الإمضاء</th></tr></thead>
-          <tbody>${workerRows}</tbody>
-        </table>
-        <div class="border p-2 text-xs">
-          <div class="font-bold mb-1">Entry Train/Coach and Work Instruction: / تعليمات دخول والعمل</div>
-          <div class="whitespace-pre-line">${p.safety_instructions || ""}</div>
-        </div>
-      </div>
-
-      <table class="form-table mb-2">
-        <tr>
-          <th colspan="6">2) Duration of Permit (Maximum 12 Hours) / مدة التصريح</th>
-        </tr>
-        <tr>
-          <td>Effective from</td><td>${p.duration_from_date || ""} - ${p.duration_from_time || ""}</td>
-          <td>Expires at</td><td>${p.duration_to_date || ""} - ${p.duration_to_time || ""}</td>
-          <td>Extension</td><td>${(p.extension_data && p.extension_data.date) || ""}</td>
-        </tr>
-      </table>
-
-      <table class="form-table mb-2">
-        <tr><th colspan="4">3) Power Isolation / عزل الطاقة</th></tr>
-        <tr>
-          <td>Electrical Isolation ${p.isolation_data?.elec ? "☑" : "☐"}</td>
-          <td>Mechanical Isolation ${p.isolation_data?.mech ? "☑" : "☐"}</td>
-          <td>Pneumatic Isolation ${p.isolation_data?.pneu ? "☑" : "☐"}</td>
-          <td>Isolated By: ${p.isolation_data?.isolated_by || ""}</td>
-        </tr>
-        <tr><td colspan="4" style="text-align:right">LOTO 1: ${p.isolation_data?.loto1 || ""} | LOTO 2: ${p.isolation_data?.loto2 || ""} | LOTO 3: ${p.isolation_data?.loto3 || ""}</td></tr>
-      </table>
-
-      <table class="form-table">
-        <thead><tr><th style="width:75%;text-align:right">4) Preparations and Precautions / الاستعدادات والاحتياطات</th><th>Yes</th><th>No</th><th>N/A</th></tr></thead>
-        <tbody>${precautionsRows}</tbody>
-      </table>
-    </div>
-
-    <!-- PAGE 2 -->
-    <div>
-      <table class="form-table mb-2">
-        <thead><tr><th style="width:45%;text-align:right">5) Mandatory PPE / مهمات الوقاية الشخصية</th><th>Used</th><th>Condition</th><th>Notes</th></tr></thead>
-        <tbody>${ppeRows}</tbody>
-      </table>
-
-      <div class="grid grid-cols-2 gap-2 mb-2">
-        <div class="border p-1">
-          <div class="font-bold text-xs">6) Issuing Authority / جهة الإصدار</div>
-          <div class="text-[10px] mb-1">${getDeclaration("mechanical_engineer")}</div>
-          <table class="form-table">
-            <tr><th>Title</th><th>Name</th><th>Signature</th><th>Time</th></tr>
-            <tr><td>PM Sup.</td>${sigCell(mechSup)}<td>${mechSup.time}</td></tr>
-            <tr><td>CM Sup.</td>${sigCell(elecSup)}<td>${elecSup.time}</td></tr>
-            <tr><td>PM Eng.</td>${sigCell(mechEng)}<td>${mechEng.time}</td></tr>
-            <tr><td>CM Eng.</td>${sigCell(elecEng)}<td>${elecEng.time}</td></tr>
-          </table>
-        </div>
-        <div class="border p-1">
-          <div class="font-bold text-xs">7) Approval Authority / جهة الموافقة</div>
-          <div class="text-[10px] mb-1">${getDeclaration("safety_engineer")}</div>
-          <table class="form-table">
-            <tr><th>Title</th><th>Name</th><th>Signature</th><th>Time</th></tr>
-            <tr><td>Safety Eng.</td>${sigCell(safety)}<td>${safety.time}</td></tr>
-          </table>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-2 gap-2 mb-2">
-        <div class="border p-1">
-          <div class="font-bold text-xs">8) Completion / الإنهاء</div>
-          <div class="text-[10px]">${getDeclaration("completion")}</div>
-          <table class="form-table mt-1">
-            <tr><th>Title</th><th>Name</th><th>Signature</th><th>Time</th></tr>
-            <tr><td>PM Sup.</td>${sigCell(mechSup)}<td>${mechSup.time}</td></tr>
-            <tr><td>CM Sup.</td>${sigCell(elecSup)}<td>${elecSup.time}</td></tr>
-            <tr><td>PM Eng.</td>${sigCell(mechEng)}<td>${mechEng.time}</td></tr>
-            <tr><td>CM Eng.</td>${sigCell(elecEng)}<td>${elecEng.time}</td></tr>
-          </table>
-        </div>
-        <div class="border p-1">
-          <div class="font-bold text-xs">Completion Work Instruction / تعليمات الإنهاء</div>
-          <div class="text-[10px] whitespace-pre-line">${getFixed("completion_instructions").map((x,i)=>`${i+11}. ${x}`).join("\n")}</div>
-          ${clo ? `<div class="text-[10px] mt-1"><b>ملاحظات الخروج:</b> ${clo.closure_instructions}</div>` : ""}
-        </div>
-      </div>
-
-      <div class="border p-1">
-        <div class="font-bold text-xs">9) Permit Audit / Worksite check / مراجعة وفحص الموقع</div>
-        <div class="text-[10px]">${getDeclaration("safety_engineer")}</div>
-        <table class="form-table mt-1">
-          <tr><th>Title</th><th>Name</th><th>Signature</th><th>Time</th></tr>
-          <tr><td>Safety Eng.</td>${sigCell(safety)}<td>${safety.time}</td></tr>
-        </table>
-      </div>
-    </div>
-  </div>`;
+async function submitNewPermit(){
+try{
+const wts=Array.from(document.querySelectorAll(".c-work-type:checked")).map(c=>c.value);
+if(!wts.length){alert("اختر نوع العمل");return;}
+const precautions=getFixed("precautions").map((t,i)=>({text:t,value:(document.querySelector(`input[name="prec_${i}"]:checked`)||{}).value||"Yes"}));
+const ppe=getFixed("ppe").map((t,i)=>({text:t,used:document.getElementById(`ppe_used_${i}`).checked,condition:document.getElementById(`ppe_cond_${i}`).value,note:document.getElementById(`ppe_note_${i}`).value.trim()}));
+const payload={
+permit_no:document.getElementById("cPermitNo").value.trim(),work_date:document.getElementById("cDate").value,
+work_description:document.getElementById("cDesc").value.trim(),train_no:document.getElementById("cTrain").value.trim(),track_no:document.getElementById("cTrack").value.trim(),
+work_types:wts,location:wts[0]||"interior",location_details:document.getElementById("cLocDetails").value.trim(),work_type:wts.join(", "),
+duration_from_date:document.getElementById("cFromDate").value,duration_from_time:document.getElementById("cFromTime").value,
+duration_to_date:document.getElementById("cToDate").value,duration_to_time:document.getElementById("cToTime").value,
+isolation_data:{elec:document.getElementById("isoElec").checked,mech:document.getElementById("isoMech").checked,pneu:document.getElementById("isoPneu").checked,loto1:document.getElementById("loto1").value.trim(),loto2:document.getElementById("loto2").value.trim(),loto3:document.getElementById("loto3").value.trim(),isolated_by:document.getElementById("isoBy").value.trim()},
+precautions_data:precautions,ppe_data:ppe,safety_instructions:document.getElementById("cEntryInst").value.trim(),internal_notes:document.getElementById("cInternalNotes").value.trim(),
+status:"pending_mechanical_engineer",created_by:currentUser.id,
+assigned_mech_eng_id:Number(document.getElementById("cMechEng").value),assigned_elec_eng_id:Number(document.getElementById("cElecEng").value),
+assigned_mech_sup_id:Number(document.getElementById("cMechSup").value),assigned_elec_sup_id:Number(document.getElementById("cElecSup").value),is_locked:true
+};
+const {error}=await db.from("permits").insert([payload]);
+if(error)throw error;
+logAction("CREATE_PERMIT",payload.permit_no);
+closeCreateModal();await refreshData();alert("تم إصدار التصريح بنجاح");
+}catch(e){alert("خطأ: "+e.message);}
 }
 
-function openPrintView(pid) {
-  currentPermitId = pid;
-  document.getElementById("printContent").innerHTML = buildReport(pid);
-  document.getElementById("printModal").classList.remove("hidden");
-  document.getElementById("printModal").classList.add("flex");
-}
-function closePrintModal() {
-  document.getElementById("printModal").classList.add("hidden");
-  document.getElementById("printModal").classList.remove("flex");
-}
-function downloadPDF() {
-  const el = document.getElementById("reportDoc"); if (!el) return;
-  html2pdf().set({ margin:0.3, filename:`permit_${currentPermitId}.pdf`, image:{type:"jpeg",quality:0.98}, html2canvas:{scale:3,useCORS:true}, jsPDF:{unit:"in",format:"a4",orientation:"portrait"} }).from(el).save();
-}
-function downloadWord() {
-  const el = document.getElementById("reportDoc"); if (!el) return;
-  const html = `<html dir="rtl"><head><meta charset="utf-8"><style>.form-table{width:100%;border-collapse:collapse;font-size:11px}.form-table th,.form-table td{border:1px solid #000;padding:3px;text-align:center}</style></head><body>${el.outerHTML}</body></html>`;
-  const blob = new Blob(["\ufeff", html], {type:"application/msword"});
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `permit_${currentPermitId}.doc`; a.click();
-}
-
-/* ====== إدارة المستخدمين والفنيين + Excel + QR ====== */
-function openUsersModal() { renderUsersTable(); document.getElementById("usersModal").classList.remove("hidden"); document.getElementById("usersModal").classList.add("flex"); }
-function closeUsersModal() { document.getElementById("usersModal").classList.add("hidden"); document.getElementById("usersModal").classList.remove("flex"); }
-
-async function saveUser() {
-  const full_name_ar = document.getElementById("uNameAr").value.trim();
-  const full_name_en = document.getElementById("uNameEn").value.trim();
-  const username = document.getElementById("uUser").value.trim() || ("u" + Date.now().toString().slice(-6));
-  const password = document.getElementById("uPass").value.trim() || genPassword();
-  const role = document.getElementById("uRole").value;
-  const team = document.getElementById("uTeam").value;
-  const work_area = document.getElementById("uArea").value;
-  const barcode_id = document.getElementById("uBarcode").value.trim() || genBarcode();
-  const full_name = full_name_ar || full_name_en;
-
-  if (!full_name) { alert("اكتب الاسم بالعربي أو بالإنجليزي"); return; }
-  const { error } = await db.from("profiles").upsert([{
-    full_name, full_name_ar, full_name_en, username, password, role, team, work_area, barcode_id, generated_password: password, is_active: true
-  }], { onConflict: "username" });
-  if (error) { alert(error.message); return; }
-  document.getElementById("uNameAr").value = ""; document.getElementById("uNameEn").value = "";
-  document.getElementById("uUser").value = ""; document.getElementById("uPass").value = "";
-  await refreshData(); renderUsersTable();
-}
-async function delUser(id) {
-  if (Number(id) === Number(currentUser.id)) { alert("لا يمكن حذف حسابك"); return; }
-  if (!confirm("حذف المستخدم نهائياً؟")) return;
-  await db.from("profiles").delete().eq("id", id);
-  await refreshData(); renderUsersTable();
-}
-function renderUsersTable() {
-  const box = document.getElementById("usersTable"); box.innerHTML = "";
-  profilesList.forEach(u => {
-    box.innerHTML += `
-      <tr class="border-b text-xs">
-        <td class="p-1">${u.full_name_ar || u.full_name}</td>
-        <td class="p-1">${u.full_name_en || ""}</td>
-        <td class="p-1">${u.username}</td>
-        <td class="p-1 font-mono">${u.password || u.generated_password || ""}</td>
-        <td class="p-1">${ROLE_ABBR[u.role] || u.role}</td>
-        <td class="p-1">${TEAM_NAMES[u.team] || u.team}</td>
-        <td class="p-1">${u.work_area || "-"}</td>
-        <td class="p-1 font-mono">${u.barcode_id || "-"}</td>
-        <td class="p-1"><button type="button" onclick="showQR('${u.barcode_id || u.username}')" class="bg-blue-100 text-blue-800 px-2 py-0.5 rounded">QR</button></td>
-        <td class="p-1"><button type="button" onclick="delUser(${u.id})" class="bg-red-100 text-red-700 px-2 py-0.5 rounded">حذف</button></td>
-      </tr>`;
-  });
-}
-function showQR(text) {
-  document.getElementById("qrModal").classList.remove("hidden"); document.getElementById("qrModal").classList.add("flex");
-  const box = document.getElementById("qrBox"); box.innerHTML = "";
-  new QRCode(box, { text: window.location.href.split("?")[0] + "?user=" + encodeURIComponent(text), width: 180, height: 180 });
-}
-function closeQR() { document.getElementById("qrModal").classList.add("hidden"); document.getElementById("qrModal").classList.remove("flex"); }
-
-function exportExcel() {
-  const rows = profilesList.map(u => ({
-    "الاسم بالعربي": u.full_name_ar || u.full_name,
-    "الاسم بالإنجليزي": u.full_name_en || "",
-    "اسم المستخدم": u.username,
-    "كلمة المرور": u.password || u.generated_password || "",
-    "الدور": u.role,
-    "الفريق": u.team,
-    "المكان": u.work_area || "",
-    "الباركود": u.barcode_id || ""
-  }));
-  const ws = XLSX.utils.json_to_sheet(rows);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Users");
-  XLSX.writeFile(wb, "cwp_users.xlsx");
-}
-function importExcel(e) {
-  const f = e.target.files[0]; if (!f) return;
-  const rd = new FileReader();
-  rd.onload = async (ev) => {
-    const wb = XLSX.read(ev.target.result, {type:"array"});
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
-    for (const r of rows) {
-      const full_name_ar = r["الاسم بالعربي"] || r["Name AR"] || "";
-      const full_name_en = r["الاسم بالإنجليزي"] || r["Name EN"] || "";
-      const username = r["اسم المستخدم"] || r["Username"] || ("u"+Date.now().toString().slice(-5));
-      const password = r["كلمة المرور"] || r["Password"] || genPassword();
-      const role = r["الدور"] || r["Role"] || "technician";
-      const team = r["الفريق"] || r["Team"] || "mechanical";
-      const work_area = r["المكان"] || r["Area"] || "interior";
-      const barcode_id = r["الباركود"] || r["Barcode"] || genBarcode();
-      await db.from("profiles").upsert([{
-        full_name: full_name_ar || full_name_en, full_name_ar, full_name_en,
-        username, password, role, team, work_area, barcode_id, generated_password: password, is_active: true
-      }], { onConflict: "username" });
-    }
-    await refreshData(); renderUsersTable(); alert("تم استيراد وتحديث الشيت بنجاح");
-  };
-  rd.readAsArrayBuffer(f);
+/* ====== الموافقة الابتدائية ====== */
+async function openApprove(pid){
+const decl=getDecl(currentUser.role);
+if(!confirm(decl+"\n\nهل توافق وتلتزم بالإقرار وتوقع؟"))return;
+const official=prompt("ملاحظات رسمية (تظهر في التقرير) - اختياري:")||"";
+const internal=prompt("ملاحظة داخلية (لا تظهر في التقرير) - اختياري:")||"";
+startCrop(async(blob)=>{
+try{
+const url=await uploadSig(blob);
+const p=permits.find(x=>x.id===pid);
+await db.from("permit_approvals").insert([{permit_id:pid,step_order:1,role_required:currentUser.role,approver_id:currentUser.id,approver_name:currentUser.full_name,decision:"approved",comments:official,internal_note:internal,signature_url:url,signed_at:new Date().toISOString(),phase:"initial"}]);
+let ns=p.status;
+if(p.status==="pending_mechanical_engineer")ns="pending_electrical_engineer";
+else if(p.status==="pending_electrical_engineer")ns="pending_supervisors";
+else if(p.status==="pending_supervisors"){
+const sups=approvals.filter(a=>a.permit_id===pid&&a.phase!=="closure"&&(a.role_required==="mechanical_supervisor"||a.role_required==="electrical_supervisor"));
+const hm=sups.some(a=>a.role_required==="mechanical_supervisor")||currentUser.role==="mechanical_supervisor";
+const he=sups.some(a=>a.role_required==="electrical_supervisor")||currentUser.role==="electrical_supervisor";
+if(hm&&he)ns="pending_final_safety";
+}else if(p.status==="pending_final_safety")ns="active";
+await db.from("permits").update({status:ns}).eq("id",pid);
+await refreshData();
+}catch(e){alert(e.message);}
+});
 }
 
-/* ====== إدارة النصوص الثابتة ====== */
-function openFixedModal() { renderFixedTable(); document.getElementById("fixedModal").classList.remove("hidden"); document.getElementById("fixedModal").classList.add("flex"); }
-function closeFixedModal() { document.getElementById("fixedModal").classList.add("hidden"); document.getElementById("fixedModal").classList.remove("flex"); }
-async function addFixed() {
-  const cat = document.getElementById("fCat").value, key = document.getElementById("fKey").value, txt = document.getElementById("fTxt").value.trim();
-  if (!txt) { alert("اكتب النص"); return; }
-  await db.from("fixed_instructions").insert([{ category: cat, target_key: key, item_order: fixedList.length + 1, text_content: txt }]);
-  document.getElementById("fTxt").value = ""; await refreshData(); renderFixedTable();
+/* ====== توقيع خروج الفني/المشرف/المهندس ====== */
+async function signExit(pid){
+const p=permits.find(x=>x.id===pid);
+const st=getClosureState(p);
+if(currentUser.role==="technician"){
+const rules=getFixed("completion_instructions").map((x,i)=>`${i+11}. ${x}`).join("\n");
+if(!confirm("تعليمات إنهاء العمل:\n\n"+rules+"\n\nهل تأكدت من إنهاء العمل وتأمين الموقع وإمضاء الخروج؟"))return;
+startCrop(async(blob)=>{
+try{
+const url=await uploadSig(blob);
+const w=workers.find(x=>x.permit_id===pid&&Number(x.worker_id)===Number(currentUser.id));
+await db.from("permit_workers").update({exit_signature_url:url,exit_signed_at:new Date().toISOString(),exit_signed_by_name:currentUser.full_name}).eq("id",w.id);
+await db.from("permits").update({status:"pending_closure"}).eq("id",pid);
+await refreshData();alert("تم إمضاء خروج الفني بنجاح");
+}catch(e){alert(e.message);}
+});
+}else{
+const decl=getDecl("completion");
+if(!confirm(ROLE_NAMES[currentUser.role]+" - إقرار الإنهاء:\n\n"+decl+"\n\nهل تم انتهاء العمل وتأمين الموقع وتوافق بالإمضاء؟"))return;
+startCrop(async(blob)=>{
+try{
+const url=await uploadSig(blob);
+await db.from("permit_approvals").insert([{permit_id:pid,step_order:2,role_required:currentUser.role,approver_id:currentUser.id,approver_name:currentUser.full_name,decision:"approved",comments:"إقرار خروج/إنهاء",signature_url:url,signed_at:new Date().toISOString(),phase:"closure"}]);
+await refreshData();alert("تم إمضاء الخروج بنجاح");
+}catch(e){alert(e.message);}
+});
 }
-async function delFixed(id) { if (!confirm("حذف؟")) return; await db.from("fixed_instructions").delete().eq("id", id); await refreshData(); renderFixedTable(); }
-function renderFixedTable() {
-  const box = document.getElementById("fixedTable"); box.innerHTML = "";
-  fixedList.forEach(x => {
-    box.innerHTML += `<div class="border rounded p-2 flex justify-between items-center gap-2 text-xs">
-      <div><b>[${x.category} - ${x.target_key}]</b> ${x.text_content}</div>
-      <button type="button" onclick="delFixed(${x.id})" class="bg-red-100 text-red-700 px-2 py-1 rounded">حذف</button>
-    </div>`;
-  });
 }
 
-/* ====== التشغيل ====== */
-const urlParams = new URLSearchParams(window.location.search);
-if (urlParams.get("user")) document.getElementById("loginUsername").value = urlParams.get("user");
-if (currentUser) initApp().catch(() => logout());
+/* ====== توقيع السلامة/الأدمن بالنيابة أو الإغلاق النهائي ====== */
+function openProxySign(pid){
+const box=document.getElementById("proxyBox");
+box.innerHTML=`
+<h4 class="font-bold text-purple-800">توقيع بالنيابة أو إغلاق السلامة للتصريح #${pid}</h4>
+<div class="grid grid-cols-2 gap-2 text-xs">
+<div><label>التوقيع بالنيابة عن دور:</label>
+<select id="proxyRole" class="w-full border rounded p-1.5 bg-white">
+<option value="technician">فني (خروج)</option>
+<option value="mechanical_supervisor">مشرف ميكانيكا (خروج)</option>
+<option value="electrical_supervisor">مشرف كهرباء (خروج)</option>
+<option value="mechanical_engineer">مهندس ميكانيكا (خروج)</option>
+<option value="electrical_engineer">مهندس كهرباء (خروج)</option>
+</select></div>
+<div><label>اسم الشخص الممضي:</label>
+<select id="proxyPerson" class="w-full border rounded p-1.5 bg-white"></select></div>
+</div>
+<div class="flex gap-2 mt-2">
+<button type="button" onclick="doProxySign(${pid})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-xs font-bold">قص الإمضاء وإمضاء بالنيابة</button>
+<button type="button" onclick="doFinalClose(${pid})" class="bg-emerald-700 text-white px-3 py-1.5 rounded text-xs font-bold">إقرار فحص الموقع والإغلاق النهائي (Safety Audit)</button>
+</div>`;
+const roleSel=document.getElementById("proxyRole"),perSel=document.getElementById("proxyPerson");
+const fillP=()=>{
+const r=roleSel.value;perSel.innerHTML="";
+if(r==="technician")workers.filter(w=>w.permit_id===pid&&!w.exit_signature_url).forEach(w=>perSel.innerHTML+=`<option value="${w.id}" data-name="${w.worker_name}">${w.worker_name}</option>`);
+else profilesList.filter(u=>u.role===r).forEach(u=>perSel.innerHTML+=`<option value="${u.id}" data-name="${u.full_name}">${u.full_name}</option>`);
+};
+roleSel.onchange=fillP;fillP();
+document.getElementById("proxyModal").classList.remove("hidden");document.getElementById("proxyModal").classList.add("flex");
+}
+function closeProxyModal(){document.getElementById("proxyModal").classList.add("hidden");document.getElementById("proxyModal").classList.remove("flex");}
+
+async function doProxySign(pid){
+const role=document.getElementById("proxyRole").value;
+const person=document.getElementById("proxyPerson").selectedOptions[0];
+if(!person){alert("لا يوجد شخص محدد");return;}
+const personName=person.dataset.name;
+startCrop(async(blob)=>{
+try{
+const url=await uploadSig(blob);
+if(role==="technician"){
+await db.from("permit_workers").update({exit_signature_url:url,exit_signed_at:new Date().toISOString(),exit_signed_by_name:personName+" (بنيابة "+currentUser.full_name+")"}).eq("id",Number(person.value));
+}else{
+await db.from("permit_approvals").insert([{permit_id:pid,step_order:2,role_required:role,approver_id:currentUser.id,approver_name:personName+" (بنيابة "+currentUser.full_name+")",decision:"approved",comments:"توقيع بالنيابة",signature_url:url,signed_at:new Date().toISOString(),phase:"closure",is_proxy:true}]);
+}
+await refreshData();closeProxyModal();alert("تم التوقيع بالنيابة بنجاح");
+}catch(e){alert(e.message);}
+});
+}
+
+async function doFinalClose(pid){
+const decl=getDecl("safety_engineer");
+if(!confirm("إقرار فحص الموقع ومراجعة التصريح:\n\n"+decl+"\n\nهل تؤكد إغلاق التصريح نهائياً؟"))return;
+const inst=prompt("ملاحظات/تعليمات الإغلاق النهائي:")||"تم فحص الموقع وإنهاء العمل وإغلاق التصريح";
+startCrop(async(blob)=>{
+try{
+const url=await uploadSig(blob);
+await db.from("permit_closures").insert([{permit_id:pid,closure_instructions:inst,decision:"approved",approver_id:currentUser.id,approver_name:currentUser.full_name,signature_url:url,signed_at:new Date().toISOString()}]);
+await db.from("permit_approvals").insert([{permit_id:pid,step_order:3,role_required:"safety_engineer",approver_id:currentUser.id,approver_name:currentUser.full_name,decision:"approved",comments:"Safety Audit / إغلاق نهائي",signature_url:url,signed_at:new Date().toISOString(),phase:"closure"}]);
+await db.from("permits").update({status:"closed",closure_safety_instructions:inst,exit_signature_url:url,exit_signed_by:currentUser.id,exit_signed_at:new Date().toISOString()}).eq("id",pid);
+await refreshData();closeProxyModal();alert("تم إغلاق التصريح نهائياً");
+}catch(e){alert(e.message);}
+});
+}
+
+/* ====== تحديد الفنيين ====== */
+function openAssignTech(pid){
+assignPid=pid;const p=permits.find(x=>x.id===pid);
+document.getElementById("assignArea").value=p.location||"interior";
+renderAssignList();
+document.getElementById("assignModal").classList.remove("hidden");document.getElementById("assignModal").classList.add("flex");
+}
+function renderAssignList(){
+const area=document.getElementById("assignArea").value;
+const box=document.getElementById("assignList");box.innerHTML="";
+const existing=workers.filter(w=>w.permit_id===assignPid).map(w=>Number(w.worker_id));
+let team=currentUser.team;
+if(currentUser.role==="mechanical_engineer"||currentUser.role==="mechanical_supervisor")team="mechanical";
+else if(currentUser.role==="electrical_engineer"||currentUser.role==="electrical_supervisor")team="electrical";
+let list=profilesList.filter(u=>u.role==="technician");
+if(team&&team!=="general")list=list.filter(u=>u.team===team);
+list=list.filter(u=>!u.work_area||u.work_area===area);
+if(!list.length){box.innerHTML=`<div class="text-xs text-slate-500">لا يوجد فنيين مطابقين</div>`;return;}
+list.forEach(t=>{box.innerHTML+=`<label class="flex items-center gap-2 border rounded p-2 text-sm"><input type="checkbox" value="${t.id}" data-name="${t.full_name}" data-team="${t.team}" class="assign-cb" ${existing.includes(Number(t.id))?"checked":""}> ${t.full_name} (${t.username}) - ${TEAM_NAMES[t.team]||t.team}</label>`;});
+}
+function closeAssignModal(){document.getElementById("assignModal").classList.add("hidden");document.getElementById("assignModal").classList.remove("flex");}
+async function saveAssignedTech(){
+const cbs=Array.from(document.querySelectorAll(".assign-cb:checked"));
+await db.from("permit_workers").delete().eq("permit_id",assignPid);
+for(const cb of cbs)await db.from("permit_workers").insert([{permit_id:assignPid,worker_id:Number(cb.value),worker_name:cb.dataset.name,team:cb.dataset.team,safety_conditions_accepted:true}]);
+closeAssignModal();await refreshData();
+}
+
+async function deletePermit(pid){
+if(!confirm("حذف التصريح نهائياً بكل بياناته؟"))return;
+await db.from("permit_workers").delete().eq("permit_id",pid);
+await db.from("permit_approvals").delete().eq("permit_id",pid);
+await db.from("permit_closures").delete().eq("permit_id",pid);
+await db.from("permits").delete().eq("id",pid);
+await refreshData();
+}
+
+/* ====== قص الإمضاء ورفعها ====== */
+function startCrop(cb){
+pendingAction=cb;
+const inp=document.createElement("input");inp.type="file";inp.accept="image/*";
+inp.onchange=(e)=>{
+const f=e.target.files[0];if(!f)return;
+const rd=new FileReader();rd.onload=(ev)=>{const img=new Image();img.onload=()=>{cropperImage=img;cropRect={x:.2,y:.2,w:.6,h:.6};drawCrop();document.getElementById("cropModal").classList.remove("hidden");document.getElementById("cropModal").classList.add("flex");};img.src=ev.target.result;};
+rd.readAsDataURL(f);
+};
+inp.click();
+}
+function drawCrop(){const c=document.getElementById("cropCanvas"),ctx=c.getContext("2d");ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(cropperImage,0,0,c.width,c.height);ctx.strokeStyle="#ef4444";ctx.lineWidth=3;ctx.strokeRect(cropRect.x*c.width,cropRect.y*c.height,cropRect.w*c.width,cropRect.h*c.height);}
+document.addEventListener("DOMContentLoaded",()=>{
+const c=document.getElementById("cropCanvas");let drag=false,sx=0,sy=0;
+const pos=(e)=>{const r=c.getBoundingClientRect(),cx=e.touches?e.touches[0].clientX:e.clientX,cy=e.touches?e.touches[0].clientY:e.clientY;return{x:(cx-r.left)/r.width,y:(cy-r.top)/r.height};};
+c.addEventListener("mousedown",e=>{drag=true;const p=pos(e);sx=p.x;sy=p.y;});
+c.addEventListener("mousemove",e=>{if(!drag)return;const p=pos(e);cropRect={x:Math.min(sx,p.x),y:Math.min(sy,p.y),w:Math.abs(p.x-sx),h:Math.abs(p.y-sy)};drawCrop();});
+window.addEventListener("mouseup",()=>drag=false);
+c.addEventListener("touchstart",e=>{e.preventDefault();drag=true;const p=pos(e);sx=p.x;sy=p.y;});
+c.addEventListener("touchmove",e=>{e.preventDefault();if(!drag)return;const p=pos(e);cropRect={x:Math.min(sx,p.x),y:Math.min(sy,p.y),w:Math.abs(p.x-sx),h:Math.abs(p.y-sy)};drawCrop();});
+c.addEventListener("touchend",()=>drag=false);
+});
+function closeCrop(){document.getElementById("cropModal").classList.add("hidden");document.getElementById("cropModal").classList.remove("flex");}
+async function confirmCrop(){
+if(!cropperImage)return;
+const off=document.createElement("canvas");off.width=Math.max(100,Math.round(cropRect.w*cropperImage.width));off.height=Math.max(50,Math.round(cropRect.h*cropperImage.height));
+off.getContext("2d").drawImage(cropperImage,cropRect.x*cropperImage.width,cropRect.y*cropperImage.height,cropRect.w*cropperImage.width,cropRect.h*cropperImage.height,0,0,off.width,off.height);
+off.toBlob(async(blob)=>{closeCrop();if(pendingAction)await pendingAction(blob);},"image/png");
+}
+async function uploadSig(blob){
+const name="sig_"+Date.now()+"_"+Math.random().toString(36).slice(2)+".png";
+const {error}=await db.storage.from("signatures").upload(name,blob,{contentType:"image/png"});
+if(error)throw error;
+return db.storage.from("signatures").getPublicUrl(name).data.publicUrl;
+}
+
+/* ====== التقرير الرسمي ====== */
+function buildReport(pid){
+const p=permits.find(x=>x.id===pid);
+const st=getClosureState(p);
+const pw=st.pw;
+const paInit=approvals.filter(a=>a.permit_id===pid&&(a.phase!=="closure"));
+const paClo=approvals.filter(a=>a.permit_id===pid&&a.phase==="closure");
+const pc=closures.filter(c=>c.permit_id===pid);
+const getSig=(arr,role)=>{const a=arr.find(x=>x.role_required===role);return a?{name:a.approver_name,time:a.signed_at?new Date(a.signed_at).toLocaleTimeString("ar-EG"):"",url:a.signature_url||""}:{name:"",time:"",url:""};};
+const sigCell=(s)=>`<td><div class="sig-box">${s.url?`<img src="${s.url}"/>`:""}</div><div style="font-size:9px">${s.name||""}</div></td>`;
+const meInit=getSig(paInit,"mechanical_engineer"),elInit=getSig(paInit,"electrical_engineer"),msInit=getSig(paInit,"mechanical_supervisor"),esInit=getSig(paInit,"electrical_supervisor"),sfInit=getSig(paInit,"safety_engineer");
+const meClo=getSig(paClo,"mechanical_engineer"),elClo=getSig(paClo,"electrical_engineer"),msClo=getSig(paClo,"mechanical_supervisor"),esClo=getSig(paClo,"electrical_supervisor"),sfClo=getSig(paClo,"safety_engineer");
+const precRows=(p.precautions_data||[]).map((r,i)=>`<tr><td style="text-align:right">${i+1}. ${r.text}</td><td>${r.value==="Yes"?"✔":""}</td><td>${r.value==="No"?"✔":""}</td><td>${r.value==="N/A"?"✔":""}</td></tr>`).join("");
+const ppeRows=(p.ppe_data||[]).map(r=>`<tr><td style="text-align:right">${r.text}</td><td>${r.used?"✔":""}</td><td>${r.condition}</td><td>${r.note||""}</td></tr>`).join("");
+const wRows=Array.from({length:28}).map((_,i)=>{const w=pw[i];return `<tr><td>${i+1}</td><td>${w?w.worker_name:""}</td><td>${w&&w.exit_signature_url?`<img src="${w.exit_signature_url}" style="max-height:22px"/>`:""}</td></tr>`;}).join("");
+
+return `<div class="bg-white p-4 text-right" id="reportDoc" style="direction:rtl;">
+<div class="page-break">
+<div class="flex justify-between items-center border-b-2 border-slate-800 pb-1 mb-2">
+<div style="direction:ltr"><img src="${LOGO_URL}" style="height:40px" onerror="this.style.display='none'"/></div>
+<h1 class="font-bold text-base">COLD WORK PERMIT FORM / تصريح عمل</h1><div style="width:80px"></div>
+</div>
+<div class="flex justify-between text-xs font-bold mb-1 border p-1">
+<div>Permit No: <u>${p.permit_no}</u></div><div>Date: <u>${p.work_date||""}</u></div><div>Train: <u>${p.train_no||""}</u></div><div>Track: <u>${p.track_no||""}</u></div>
+</div>
+<div class="border p-1 text-xs mb-1"><b>1) Description:</b> ${p.work_description||""}</div>
+<div class="flex justify-around text-xs font-bold border p-1 mb-2">
+<span>ROOF ${(p.work_types||[]).includes("ROOF WORK")?"☑":"☐"}</span>
+<span>INTERIOR ${(p.work_types||[]).includes("INTERIOR WORK")?"☑":"☐"}</span>
+<span>UNDERFRAME ${(p.work_types||[]).includes("UNDERFRAME WORK")?"☑":"☐"}</span>
+<span>MANUAL CLEANING ${(p.work_types||[]).includes("MANUAL CLEANING")?"☑":"☐"}</span>
+</div>
+<table class="form-table mb-2">
+<tr><th colspan="4">2) Duration / المدة</th></tr>
+<tr><td>From: ${p.duration_from_date||""} ${p.duration_from_time||""}</td><td>To: ${p.duration_to_date||""} ${p.duration_to_time||""}</td><td colspan="2">Isolation: E:${p.isolation_data?.elec?"☑":"☐"} M:${p.isolation_data?.mech?"☑":"☐"} P:${p.isolation_data?.pneu?"☑":"☐"} | By:${p.isolation_data?.isolated_by||""}</td></tr>
+</table>
+<table class="form-table"><thead><tr><th style="text-align:right;width:75%">4) Precautions / الاحتياطات</th><th>Yes</th><th>No</th><th>N/A</th></tr></thead><tbody>${precRows}</tbody></table>
+</div>
+<div>
+<table class="form-table mb-2"><thead><tr><th style="text-align:right">5) Mandatory PPE</th><th>Used</th><th>Condition</th><th>Notes</th></tr></thead><tbody>${ppeRows}</tbody></table>
+<div class="border p-1 mb-2 text-xs whitespace-pre-line"><b>Entry Instructions (1-10):</b>\n${p.safety_instructions||""}</div>
+<div class="grid grid-cols-2 gap-2 mb-2">
+<div class="border p-1"><b class="text-xs">6) Issuing Authority</b><div class="text-[10px]">${getDecl("mechanical_engineer")}</div>
+<table class="form-table"><tr><th>Title</th><th>Name & Sig</th></tr>
+<tr><td>PM Eng</td>${sigCell(meInit)}</tr><tr><td>CM Eng</td>${sigCell(elInit)}</tr><tr><td>PM Sup</td>${sigCell(msInit)}</tr><tr><td>CM Sup</td>${sigCell(esInit)}</tr></table></div>
+<div class="border p-1"><b class="text-xs">7) Approval Authority</b><div class="text-[10px]">${getDecl("safety_engineer")}</div>
+<table class="form-table"><tr><th>Title</th><th>Name & Sig</th></tr><tr><td>Safety Eng</td>${sigCell(sfInit)}</tr></table></div>
+</div>
+<div class="grid grid-cols-2 gap-2 mb-2">
+<div class="border p-1"><b class="text-xs">8) Completion / الإنهاء</b>
+<table class="form-table"><tr><th>Title</th><th>Name & Sig</th></tr>
+<tr><td>PM Eng</td>${sigCell(meClo)}</tr><tr><td>CM Eng</td>${sigCell(elClo)}</tr><tr><td>PM Sup</td>${sigCell(msClo)}</tr><tr><td>CM Sup</td>${sigCell(esClo)}</tr></table></div>
+<div class="border p-1"><b class="text-xs">Completion Instructions (11-15)</b><div class="text-[10px] whitespace-pre-line">${getFixed("completion_instructions").map((x,i)=>`${i+11}. ${x}`).join("\n")}</div></div>
+</div>
+<div class="border p-1"><b class="text-xs">9) Permit Audit / Safety Eng</b>
+<table class="form-table"><tr><th>Title</th><th>Name & Sig</th></tr><tr><td>Safety Eng</td>${sigCell(sfClo)}</tr></table>
+${pc[0]?`<div class="text-[10px] mt-1"><b>إغلاق:</b> ${pc[0].closure_instructions}</div>`:""}</div>
+<table class="form-table mt-2"><thead><tr><th>No</th><th>Name (Tech Exit)</th><th>Exit Signature</th></tr></thead><tbody>${wRows}</tbody></table>
+</div></div>`;
+}
+
+function openPrintView(pid){currentPermitId=pid;document.getElementById("printContent").innerHTML=buildReport(pid);document.getElementById("printModal").classList.remove("hidden");document.getElementById("printModal").classList.add("flex");}
+function closePrintModal(){document.getElementById("printModal").classList.add("hidden");document.getElementById("printModal").classList.remove("flex");}
+function downloadPDF(){const el=document.getElementById("reportDoc");if(el)html2pdf().set({margin:0.3,filename:`permit_${currentPermitId}.pdf`,html2canvas:{scale:3,useCORS:true},jsPDF:{unit:"in",format:"a4",orientation:"portrait"}}).from(el).save();}
+function downloadWord(){const el=document.getElementById("reportDoc");if(!el)return;const html=`<html dir="rtl"><head><meta charset="utf-8"><style>.form-table{width:100%;border-collapse:collapse;font-size:11px}.form-table td,.form-table th{border:1px solid #000;padding:3px}</style></head><body>${el.outerHTML}</body></html>`;const b=new Blob(["\ufeff",html],{type:"application/msword"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`permit_${currentPermitId}.doc`;a.click();}
+
+/* ====== المستخدمين والإكسيل ====== */
+function openUsersModal(){renderUsersTable();document.getElementById("usersModal").classList.remove("hidden");document.getElementById("usersModal").classList.add("flex");}
+function closeUsersModal(){document.getElementById("usersModal").classList.add("hidden");document.getElementById("usersModal").classList.remove("flex");}
+async function saveUser(){
+const full_name_ar=document.getElementById("uNameAr").value.trim(),full_name_en=document.getElementById("uNameEn").value.trim();
+const username=document.getElementById("uUser").value.trim()||("u"+Date.now().toString().slice(-6));
+const password=document.getElementById("uPass").value.trim()||genPassword();
+const role=document.getElementById("uRole").value,team=document.getElementById("uTeam").value,work_area=document.getElementById("uArea").value;
+const barcode_id=document.getElementById("uBarcode").value.trim()||genBarcode();
+const full_name=full_name_ar||full_name_en;
+if(!full_name){alert("اكتب الاسم");return;}
+const {error}=await db.from("profiles").upsert([{full_name,full_name_ar,full_name_en,username,password,role,team,work_area,barcode_id,generated_password:password,is_active:true}],{onConflict:"username"});
+if(error){alert(error.message);return;}
+await refreshData();renderUsersTable();
+}
+async function delUser(id){if(Number(id)===Number(currentUser.id)){alert("لا يمكن حذف حسابك");return;}if(!confirm("حذف؟"))return;await db.from("profiles").delete().eq("id",id);await refreshData();renderUsersTable();}
+function renderUsersTable(){
+const box=document.getElementById("usersTable");box.innerHTML="";
+profilesList.forEach(u=>{box.innerHTML+=`<tr class="border-b text-xs"><td class="p-1">${u.full_name_ar||u.full_name}</td><td class="p-1">${u.full_name_en||""}</td><td class="p-1">${u.username}</td><td class="p-1 font-mono">${u.password||""}</td><td class="p-1">${ROLE_ABBR[u.role]||u.role}</td><td class="p-1">${TEAM_NAMES[u.team]||u.team}</td><td class="p-1">${u.work_area||"-"}</td><td class="p-1">${u.barcode_id||"-"}</td><td class="p-1"><button type="button" onclick="showQR('${u.barcode_id||u.username}')" class="bg-blue-100 text-blue-800 px-2 rounded">QR</button></td><td class="p-1"><button type="button" onclick="delUser(${u.id})" class="bg-red-100 text-red-700 px-2 rounded">حذف</button></td></tr>`;});
+}
+function showQR(t){document.getElementById("qrModal").classList.remove("hidden");document.getElementById("qrModal").classList.add("flex");const b=document.getElementById("qrBox");b.innerHTML="";new QRCode(b,{text:window.location.href.split("?")[0]+"?user="+encodeURIComponent(t),width:180,height:180});}
+function closeQR(){document.getElementById("qrModal").classList.add("hidden");document.getElementById("qrModal").classList.remove("flex");}
+function exportExcel(){const rows=profilesList.map(u=>({"الاسم بالعربي":u.full_name_ar||u.full_name,"الاسم بالإنجليزي":u.full_name_en||"","اسم المستخدم":u.username,"كلمة المرور":u.password||"","الدور":u.role,"الفريق":u.team,"المكان":u.work_area||"","الباركود":u.barcode_id||""}));const ws=XLSX.utils.json_to_sheet(rows),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Users");XLSX.writeFile(wb,"cwp_users.xlsx");}
+function importExcel(e){const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=async(ev)=>{const wb=XLSX.read(ev.target.result,{type:"array"}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);for(const r of rows){const full_name_ar=r["الاسم بالعربي"]||"",full_name_en=r["الاسم بالإنجليزي"]||"",username=r["اسم المستخدم"]||("u"+Date.now().toString().slice(-5)),password=r["كلمة المرور"]||genPassword(),role=r["الدور"]||"technician",team=r["الفريق"]||"mechanical",work_area=r["المكان"]||"interior",barcode_id=r["الباركود"]||genBarcode();await db.from("profiles").upsert([{full_name:full_name_ar||full_name_en,full_name_ar,full_name_en,username,password,role,team,work_area,barcode_id,generated_password:password,is_active:true}],{onConflict:"username"});}await refreshData();renderUsersTable();alert("تم الاستيراد");};rd.readAsArrayBuffer(f);}
+
+/* ====== النصوص الثابتة ====== */
+function openFixedModal(){renderFixedTable();document.getElementById("fixedModal").classList.remove("hidden");document.getElementById("fixedModal").classList.add("flex");}
+function closeFixedModal(){document.getElementById("fixedModal").classList.add("hidden");document.getElementById("fixedModal").classList.remove("flex");}
+async function addFixed(){const cat=document.getElementById("fCat").value,key=document.getElementById("fKey").value,txt=document.getElementById("fTxt").value.trim();if(!txt){alert("اكتب النص");return;}await db.from("fixed_instructions").insert([{category:cat,target_key:key,item_order:fixedList.length+1,text_content:txt}]);document.getElementById("fTxt").value="";await refreshData();renderFixedTable();}
+async function delFixed(id){if(!confirm("حذف؟"))return;await db.from("fixed_instructions").delete().eq("id",id);await refreshData();renderFixedTable();}
+function renderFixedTable(){const box=document.getElementById("fixedTable");box.innerHTML="";fixedList.forEach(x=>{box.innerHTML+=`<div class="border rounded p-2 flex justify-between items-center gap-2 text-xs"><div><b>[${x.category}-${x.target_key}]</b> ${x.text_content}</div><button type="button" onclick="delFixed(${x.id})" class="bg-red-100 text-red-700 px-2 py-1 rounded">حذف</button></div>`;});}
+
+const urlParams=new URLSearchParams(window.location.search);
+if(urlParams.get("user"))document.getElementById("loginUsername").value=urlParams.get("user");
+if(currentUser)initApp().catch(()=>logout());
 </script>
 
-<!-- شاشة الدخول -->
+<!-- واجهات المودالات -->
 <div id="loginScreen" class="min-h-screen flex items-center justify-center p-4">
-  <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-md">
-    <div class="text-center mb-4"><img src="logo.png" class="h-12 mx-auto" onerror="this.style.display='none'"></div>
-    <h1 class="text-2xl font-bold text-center text-emerald-700 mb-1">نظام تصاريح العمل CWP</h1>
-    <p class="text-center text-slate-500 mb-6 text-xs">Rotem SRS Egypt - Cold Work Permit System</p>
-    <div class="space-y-3">
-      <div><label class="block text-sm font-semibold mb-1">اسم المستخدم / الاسم</label><input id="loginUsername" type="text" class="w-full border rounded-lg p-2.5" placeholder="اسم المستخدم أو الاسم بالعربي/الإنجليزي" /></div>
-      <div><label class="block text-sm font-semibold mb-1">كلمة المرور</label><input id="loginPassword" type="password" class="w-full border rounded-lg p-2.5" placeholder="123456" /></div>
-      <button type="button" onclick="doLogin()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg">دخول</button>
-      <p id="loginError" class="text-red-600 text-sm text-center hidden bg-red-50 border border-red-200 rounded p-2"></p>
-    </div>
-  </div>
-</div>
+<div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-md">
+<div class="text-center mb-4"><img src="logo.png" class="h-12 mx-auto" onerror="this.style.display='none'"></div>
+<h1 class="text-2xl font-bold text-center text-emerald-700 mb-1">نظام تصاريح العمل CWP</h1>
+<p class="text-center text-slate-500 mb-6 text-xs">Rotem SRS Egypt</p>
+<div class="space-y-3">
+<input id="loginUsername" type="text" placeholder="اسم المستخدم / الاسم بالعربي أو الإنجليزي" class="w-full border rounded-lg p-2.5 text-sm">
+<input id="loginPassword" type="password" placeholder="كلمة المرور" class="w-full border rounded-lg p-2.5 text-sm">
+<button type="button" onclick="doLogin()" class="w-full bg-emerald-600 text-white font-bold py-2.5 rounded-lg">دخول</button>
+<p id="loginError" class="text-red-600 text-sm text-center hidden bg-red-50 border border-red-200 rounded p-2"></p>
+</div></div></div>
 
-<!-- شاشة التطبيق -->
 <div id="appScreen" class="hidden">
-  <header class="bg-emerald-700 text-white p-3 shadow no-print">
-    <div class="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-2">
-      <div class="flex items-center gap-2"><img src="logo.png" class="h-9 bg-white p-0.5 rounded" onerror="this.style.display='none'"><div><h1 class="font-bold text-base">نظام تصاريح العمل CWP</h1><p id="userInfo" class="text-xs text-emerald-100"></p></div></div>
-      <div class="flex flex-wrap gap-1.5 text-xs">
-        <button type="button" onclick="refreshData()" class="bg-emerald-600 px-3 py-1.5 rounded">تحديث</button>
-        <button type="button" onclick="openUsersModal()" id="btnManageUsers" class="bg-indigo-600 px-3 py-1.5 rounded hidden">المستخدمين والفنيين + Excel</button>
-        <button type="button" onclick="openFixedModal()" id="btnManageFixed" class="bg-amber-600 px-3 py-1.5 rounded hidden">النصوص الثابتة</button>
-        <button type="button" onclick="exportExcel()" id="btnManageExcel" class="bg-teal-600 px-3 py-1.5 rounded hidden">تنزيل Excel</button>
-        <button type="button" onclick="logout()" class="bg-red-600 px-3 py-1.5 rounded">خروج</button>
-      </div>
-    </div>
-  </header>
-  <main class="max-w-6xl mx-auto p-4 space-y-3">
-    <div id="techAlertBanner" class="hidden bg-red-50 border-r-4 border-red-600 p-3 rounded-xl text-sm"></div>
-    <div id="roleBanner" class="hidden bg-blue-50 border-r-4 border-blue-600 p-3 rounded-xl"></div>
-    <div id="teamBanner" class="hidden bg-amber-50 border-r-4 border-amber-500 p-3 rounded-xl"></div>
-    <div class="no-print"><button type="button" onclick="showCreateModal()" id="btnCreatePermit" class="bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold hidden">إنشاء تصريح جديد</button></div>
-    <div id="permitsList" class="space-y-3"></div>
-  </main>
-</div>
+<header class="bg-emerald-700 text-white p-3 shadow no-print">
+<div class="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-2">
+<div class="flex items-center gap-2"><img src="logo.png" class="h-9 bg-white p-0.5 rounded" onerror="this.style.display='none'"><div><h1 class="font-bold text-base">نظام تصاريح العمل CWP</h1><p id="userInfo" class="text-xs text-emerald-100"></p></div></div>
+<div class="flex flex-wrap gap-1.5 text-xs">
+<button type="button" onclick="refreshData()" class="bg-emerald-600 px-3 py-1.5 rounded">تحديث</button>
+<button type="button" onclick="openUsersModal()" id="btnManageUsers" class="bg-indigo-600 px-3 py-1.5 rounded hidden">المستخدمين + Excel</button>
+<button type="button" onclick="openFixedModal()" id="btnManageFixed" class="bg-amber-600 px-3 py-1.5 rounded hidden">النصوص الثابتة</button>
+<button type="button" onclick="exportExcel()" id="btnManageExcel" class="bg-teal-600 px-3 py-1.5 rounded hidden">تنزيل Excel</button>
+<button type="button" onclick="logout()" class="bg-red-600 px-3 py-1.5 rounded">خروج</button>
+</div></div></header>
+<main class="max-w-6xl mx-auto p-4 space-y-3">
+<div id="techAlertBanner" class="hidden bg-red-50 border-r-4 border-red-600 p-3 rounded-xl text-sm"></div>
+<div id="roleBanner" class="hidden bg-blue-50 border-r-4 border-blue-600 p-3 rounded-xl"></div>
+<div id="teamBanner" class="hidden bg-amber-50 border-r-4 border-amber-500 p-3 rounded-xl"></div>
+<button type="button" onclick="showCreateModal()" id="btnCreatePermit" class="bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold hidden">إنشاء تصريح جديد</button>
+<div id="permitsList" class="space-y-3"></div>
+</main></div>
 
-<!-- مودال إنشاء تصريح -->
+<!-- مودالات: إنشاء، تعيين، نيابة، مستخدمين، نصوص، قص، تقرير، QR -->
 <div id="createModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 overflow-y-auto">
-  <div class="bg-white rounded-xl p-5 w-full max-w-2xl space-y-2 my-6 text-xs">
-    <h2 class="text-lg font-bold text-emerald-700">إنشاء تصريح عمل بارد - Cold Work Permit</h2>
-    <div class="grid grid-cols-2 gap-2">
-      <div><label class="font-bold">Permit No</label><input id="cPermitNo" class="w-full border rounded p-1.5"></div>
-      <div><label class="font-bold">Date</label><input id="cDate" type="date" class="w-full border rounded p-1.5"></div>
-      <div><label class="font-bold">Train/Coach No</label><input id="cTrain" class="w-full border rounded p-1.5"></div>
-      <div><label class="font-bold">Track No</label><input id="cTrack" class="w-full border rounded p-1.5"></div>
-    </div>
-    <div><label class="font-bold">وصف العمل Description</label><textarea id="cDesc" class="w-full border rounded p-1.5" rows="2"></textarea></div>
-    <div><label class="font-bold block mb-1">نوع التصريح Work Type (اختر واحد أو أكثر):</label>
-      <div class="flex flex-wrap gap-3">
-        <label><input type="checkbox" value="ROOF WORK" class="c-work-type"> ROOF WORK</label>
-        <label><input type="checkbox" value="INTERIOR WORK" class="c-work-type"> INTERIOR WORK</label>
-        <label><input type="checkbox" value="UNDERFRAME WORK" class="c-work-type"> UNDERFRAME WORK</label>
-        <label><input type="checkbox" value="MANUAL CLEANING" class="c-work-type"> MANUAL CLEANING</label>
-      </div>
-    </div>
-    <div><label class="font-bold">تفاصيل إضافية للمكان</label><input id="cLocDetails" class="w-full border rounded p-1.5"></div>
-    <div class="grid grid-cols-4 gap-1">
-      <div><label>From Date</label><input id="cFromDate" type="date" class="w-full border rounded p-1"></div>
-      <div><label>From Time</label><input id="cFromTime" type="time" class="w-full border rounded p-1"></div>
-      <div><label>To Date</label><input id="cToDate" type="date" class="w-full border rounded p-1"></div>
-      <div><label>To Time</label><input id="cToTime" type="time" class="w-full border rounded p-1"></div>
-    </div>
-    <div class="border p-2 rounded">
-      <b>عزل الطاقة Power Isolation:</b>
-      <div class="flex gap-4 my-1">
-        <label><input type="checkbox" id="isoElec"> Electrical</label>
-        <label><input type="checkbox" id="isoMech"> Mechanical</label>
-        <label><input type="checkbox" id="isoPneu"> Pneumatic</label>
-      </div>
-      <div class="grid grid-cols-4 gap-1">
-        <input id="loto1" placeholder="LOTO 1" class="border rounded p-1">
-        <input id="loto2" placeholder="LOTO 2" class="border rounded p-1">
-        <input id="loto3" placeholder="LOTO 3" class="border rounded p-1">
-        <input id="isoBy" placeholder="Isolated By" class="border rounded p-1">
-      </div>
-    </div>
-    <div class="grid grid-cols-2 gap-2">
-      <div><label>PM Eng (مهندس ميكانيكا)</label><select id="cMechEng" class="w-full border rounded p-1 bg-white"></select></div>
-      <div><label>CM Eng (مهندس كهرباء)</label><select id="cElecEng" class="w-full border rounded p-1 bg-white"></select></div>
-      <div><label>PM Sup (مشرف ميكانيكا)</label><select id="cMechSup" class="w-full border rounded p-1 bg-white"></select></div>
-      <div><label>CM Sup (مشرف كهرباء)</label><select id="cElecSup" class="w-full border rounded p-1 bg-white"></select></div>
-    </div>
-    <div><label class="font-bold">الاحتياطات Precautions (Yes / No / N/A)</label><div id="cPrecautions" class="border rounded p-2 max-h-32 overflow-y-auto"></div></div>
-    <div><label class="font-bold">مهمات الوقاية PPE</label><div id="cPPE" class="border rounded p-2 max-h-32 overflow-y-auto"></div></div>
-    <div><label class="font-bold">تعليمات دخول العمل للفنيين (1-10 قابلة للتعديل)</label><textarea id="cEntryInst" class="w-full border rounded p-1.5" rows="4"></textarea></div>
-    <div><label class="font-bold text-yellow-800">ملاحظة داخلية (لا تظهر في التقرير)</label><input id="cInternalNotes" class="w-full border rounded p-1.5"></div>
-    <div class="flex justify-end gap-2 pt-2">
-      <button type="button" onclick="closeCreateModal()" class="bg-slate-300 px-4 py-2 rounded">إلغاء</button>
-      <button type="button" onclick="submitNewPermit()" class="bg-emerald-600 text-white px-4 py-2 rounded font-bold">إصدار التصريح</button>
-    </div>
-  </div>
+<div class="bg-white rounded-xl p-5 w-full max-w-2xl space-y-2 my-6 text-xs">
+<h2 class="text-lg font-bold text-emerald-700">إنشاء تصريح عمل بارد</h2>
+<div class="grid grid-cols-2 gap-2">
+<input id="cPermitNo" placeholder="Permit No" class="border rounded p-1.5"><input id="cDate" type="date" class="border rounded p-1.5">
+<input id="cTrain" placeholder="Train/Coach No" class="border rounded p-1.5"><input id="cTrack" placeholder="Track No" class="border rounded p-1.5">
 </div>
+<textarea id="cDesc" placeholder="وصف العمل" class="w-full border rounded p-1.5" rows="2"></textarea>
+<div class="flex flex-wrap gap-3"><label><input type="checkbox" value="ROOF WORK" class="c-work-type"> ROOF WORK</label><label><input type="checkbox" value="INTERIOR WORK" class="c-work-type"> INTERIOR WORK</label><label><input type="checkbox" value="UNDERFRAME WORK" class="c-work-type"> UNDERFRAME WORK</label><label><input type="checkbox" value="MANUAL CLEANING" class="c-work-type"> MANUAL CLEANING</label></div>
+<input id="cLocDetails" placeholder="تفاصيل المكان" class="w-full border rounded p-1.5">
+<div class="grid grid-cols-4 gap-1"><input id="cFromDate" type="date" class="border rounded p-1"><input id="cFromTime" type="time" class="border rounded p-1"><input id="cToDate" type="date" class="border rounded p-1"><input id="cToTime" type="time" class="border rounded p-1"></div>
+<div class="border p-2 rounded"><div class="flex gap-4"><label><input type="checkbox" id="isoElec"> Electrical</label><label><input type="checkbox" id="isoMech"> Mechanical</label><label><input type="checkbox" id="isoPneu"> Pneumatic</label></div>
+<div class="grid grid-cols-4 gap-1 mt-1"><input id="loto1" placeholder="LOTO1" class="border rounded p-1"><input id="loto2" placeholder="LOTO2" class="border rounded p-1"><input id="loto3" placeholder="LOTO3" class="border rounded p-1"><input id="isoBy" placeholder="Isolated By" class="border rounded p-1"></div></div>
+<div class="grid grid-cols-2 gap-2">
+<select id="cMechEng" class="border rounded p-1.5 bg-white"></select><select id="cElecEng" class="border rounded p-1.5 bg-white"></select>
+<select id="cMechSup" class="border rounded p-1.5 bg-white"></select><select id="cElecSup" class="border rounded p-1.5 bg-white"></select>
+</div>
+<div id="cPrecautions" class="border rounded p-2 max-h-32 overflow-y-auto"></div>
+<div id="cPPE" class="border rounded p-2 max-h-32 overflow-y-auto"></div>
+<textarea id="cEntryInst" class="w-full border rounded p-1.5" rows="3"></textarea>
+<input id="cInternalNotes" placeholder="ملاحظة داخلية (لا تظهر في التقرير)" class="w-full border rounded p-1.5">
+<div class="flex justify-end gap-2"><button type="button" onclick="closeCreateModal()" class="bg-slate-300 px-4 py-1.5 rounded">إلغاء</button><button type="button" onclick="submitNewPermit()" class="bg-emerald-600 text-white px-4 py-1.5 rounded font-bold">إصدار</button></div>
+</div></div>
 
-<!-- مودال تحديد الفنيين -->
 <div id="assignModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-xl p-5 w-full max-w-md space-y-3">
-    <h3 class="font-bold text-lg text-sky-700">تحديد الفنيين المكلفين</h3>
-    <div><label class="text-xs font-bold">اختر المكان / Work Area:</label>
-      <select id="assignArea" onchange="renderAssignList(currentUser.team || 'all')" class="w-full border rounded p-2 bg-white mt-1">
-        <option value="interior">INTERIOR - الداخل</option>
-        <option value="roof">ROOF - السطح</option>
-        <option value="under frame">UNDERFRAME - أسفل الهيكل</option>
-      </select>
-    </div>
-    <div id="assignList" class="space-y-2 max-h-64 overflow-y-auto"></div>
-    <div class="flex justify-end gap-2">
-      <button type="button" onclick="closeAssignModal()" class="bg-slate-300 px-4 py-2 rounded">إلغاء</button>
-      <button type="button" onclick="saveAssignedTech()" class="bg-emerald-600 text-white px-4 py-2 rounded font-bold">حفظ</button>
-    </div>
-  </div>
-</div>
+<div class="bg-white rounded-xl p-5 w-full max-w-md space-y-3">
+<h3 class="font-bold text-sky-700">تحديد الفنيين</h3>
+<select id="assignArea" onchange="renderAssignList()" class="w-full border rounded p-2 bg-white"><option value="interior">INTERIOR</option><option value="roof">ROOF</option><option value="under frame">UNDERFRAME</option></select>
+<div id="assignList" class="space-y-2 max-h-60 overflow-y-auto"></div>
+<div class="flex justify-end gap-2"><button type="button" onclick="closeAssignModal()" class="bg-slate-300 px-4 py-1.5 rounded">إلغاء</button><button type="button" onclick="saveAssignedTech()" class="bg-emerald-600 text-white px-4 py-1.5 rounded font-bold">حفظ</button></div>
+</div></div>
 
-<!-- مودال إدارة المستخدمين -->
+<div id="proxyModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50">
+<div class="bg-white rounded-xl p-5 w-full max-w-md space-y-3" id="proxyBox"></div></div>
+
 <div id="usersModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50 overflow-y-auto">
-  <div class="bg-white rounded-xl p-5 w-full max-w-4xl space-y-3 my-6 text-xs">
-    <div class="flex justify-between items-center"><h3 class="font-bold text-lg text-indigo-700">إدارة المستخدمين والفنيين + الباركود + Excel</h3><button type="button" onclick="closeUsersModal()" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button></div>
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
-      <input id="uNameAr" placeholder="الاسم بالعربي" class="border rounded p-1.5">
-      <input id="uNameEn" placeholder="Name EN" class="border rounded p-1.5">
-      <input id="uUser" placeholder="Username" class="border rounded p-1.5">
-      <input id="uPass" placeholder="Password (يتولد تلقائي لو فاضي)" class="border rounded p-1.5">
-      <select id="uRole" class="border rounded p-1.5 bg-white">
-        <option value="technician">فني</option>
-        <option value="mechanical_engineer">مهندس ميكانيكا PM Eng</option>
-        <option value="electrical_engineer">مهندس كهرباء CM Eng</option>
-        <option value="mechanical_supervisor">مشرف ميكانيكا PM Sup</option>
-        <option value="electrical_supervisor">مشرف كهرباء CM Sup</option>
-        <option value="safety_engineer">مهندس سلامة Safety Eng</option>
-        <option value="admin">أدمن</option>
-      </select>
-      <select id="uTeam" class="border rounded p-1.5 bg-white">
-        <option value="mechanical">ميكانيكا</option>
-        <option value="electrical">كهرباء</option>
-        <option value="general">عام</option>
-      </select>
-      <select id="uArea" class="border rounded p-1.5 bg-white">
-        <option value="interior">interior</option>
-        <option value="roof">roof</option>
-        <option value="under frame">under frame</option>
-      </select>
-      <input id="uBarcode" placeholder="Barcode (يتولد تلقائي)" class="border rounded p-1.5">
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <button type="button" onclick="saveUser()" class="bg-emerald-600 text-white px-4 py-2 rounded font-bold">حفظ / تحديث مستخدم</button>
-      <label class="bg-blue-600 text-white px-4 py-2 rounded cursor-pointer font-bold">رفع شيت Excel<input type="file" accept=".xlsx,.xls" onchange="importExcel(event)" class="hidden"></label>
-      <button type="button" onclick="exportExcel()" class="bg-teal-600 text-white px-4 py-2 rounded font-bold">تنزيل شيت Excel</button>
-      <button type="button" onclick="showQR('PUBLIC_LINK')" class="bg-purple-600 text-white px-4 py-2 rounded font-bold">QR رابط عام</button>
-    </div>
-    <div class="overflow-x-auto max-h-64 border rounded">
-      <table class="w-full text-xs">
-        <thead class="bg-slate-100"><tr><th>عربي</th><th>EN</th><th>User</th><th>Pass</th><th>Role</th><th>Team</th><th>Area</th><th>Barcode</th><th>QR</th><th></th></tr></thead>
-        <tbody id="usersTable"></tbody>
-      </table>
-    </div>
-  </div>
+<div class="bg-white rounded-xl p-5 w-full max-w-4xl space-y-3 my-6 text-xs">
+<div class="flex justify-between"><h3 class="font-bold text-lg text-indigo-700">المستخدمين والفنيين + Excel + QR</h3><button type="button" onclick="closeUsersModal()" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button></div>
+<div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+<input id="uNameAr" placeholder="الاسم عربي" class="border rounded p-1.5"><input id="uNameEn" placeholder="Name EN" class="border rounded p-1.5">
+<input id="uUser" placeholder="Username" class="border rounded p-1.5"><input id="uPass" placeholder="Password (تلقائي)" class="border rounded p-1.5">
+<select id="uRole" class="border rounded p-1.5 bg-white"><option value="technician">فني</option><option value="mechanical_engineer">PM Eng</option><option value="electrical_engineer">CM Eng</option><option value="mechanical_supervisor">PM Sup</option><option value="electrical_supervisor">CM Sup</option><option value="safety_engineer">Safety Eng</option><option value="admin">Admin</option></select>
+<select id="uTeam" class="border rounded p-1.5 bg-white"><option value="mechanical">ميكانيكا</option><option value="electrical">كهرباء</option><option value="general">عام</option></select>
+<select id="uArea" class="border rounded p-1.5 bg-white"><option value="interior">interior</option><option value="roof">roof</option><option value="under frame">under frame</option></select>
+<input id="uBarcode" placeholder="Barcode (تلقائي)" class="border rounded p-1.5">
 </div>
-
-<!-- مودال QR -->
-<div id="qrModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50">
-  <div class="bg-white p-6 rounded-xl text-center space-y-3">
-    <div id="qrBox" class="flex justify-center"></div>
-    <button type="button" onclick="closeQR()" class="bg-slate-300 px-4 py-1.5 rounded">إغلاق</button>
-  </div>
+<div class="flex flex-wrap gap-2">
+<button type="button" onclick="saveUser()" class="bg-emerald-600 text-white px-4 py-1.5 rounded font-bold">حفظ</button>
+<label class="bg-blue-600 text-white px-4 py-1.5 rounded font-bold cursor-pointer">رفع Excel<input type="file" accept=".xlsx,.xls" onchange="importExcel(event)" class="hidden"></label>
+<button type="button" onclick="exportExcel()" class="bg-teal-600 text-white px-4 py-1.5 rounded font-bold">تنزيل Excel</button>
+<button type="button" onclick="showQR('PUBLIC_LINK')" class="bg-purple-600 text-white px-4 py-1.5 rounded font-bold">QR رابط عام</button>
 </div>
+<div class="overflow-x-auto max-h-60 border rounded"><table class="w-full text-xs"><thead class="bg-slate-100"><tr><th>عربي</th><th>EN</th><th>User</th><th>Pass</th><th>Role</th><th>Team</th><th>Area</th><th>Barcode</th><th>QR</th><th></th></tr></thead><tbody id="usersTable"></tbody></table></div>
+</div></div>
 
-<!-- مودال النصوص الثابتة -->
 <div id="fixedModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50 overflow-y-auto">
-  <div class="bg-white rounded-xl p-5 w-full max-w-2xl space-y-3 my-6 text-xs">
-    <div class="flex justify-between"><h3 class="font-bold text-lg text-amber-700">إدارة النصوص الثابتة والإقرارات</h3><button type="button" onclick="closeFixedModal()" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button></div>
-    <div class="grid grid-cols-3 gap-2">
-      <select id="fCat" class="border rounded p-1.5 bg-white">
-        <option value="entry_instructions">تعليمات الدخول (1-10)</option>
-        <option value="completion_instructions">تعليمات الإنهاء (11-15)</option>
-        <option value="precautions">الاحتياطات</option>
-        <option value="ppe">مهمات PPE</option>
-        <option value="declaration">إقرارات</option>
-      </select>
-      <select id="fKey" class="border rounded p-1.5 bg-white">
-        <option value="all">عام / الكل</option>
-        <option value="mechanical_engineer">مهندس ميكانيكا</option>
-        <option value="electrical_engineer">مهندس كهرباء</option>
-        <option value="mechanical_supervisor">مشرف ميكانيكا</option>
-        <option value="electrical_supervisor">مشرف كهرباء</option>
-        <option value="safety_engineer">مهندس سلامة</option>
-        <option value="completion">إقرار الإنهاء</option>
-      </select>
-      <button type="button" onclick="addFixed()" class="bg-emerald-600 text-white px-3 py-1.5 rounded font-bold">إضافة</button>
-    </div>
-    <textarea id="fTxt" class="w-full border rounded p-1.5" rows="2" placeholder="اكتب النص هنا..."></textarea>
-    <div id="fixedTable" class="space-y-2 max-h-64 overflow-y-auto"></div>
-  </div>
+<div class="bg-white rounded-xl p-5 w-full max-w-2xl space-y-3 my-6 text-xs">
+<div class="flex justify-between"><h3 class="font-bold text-lg text-amber-700">النصوص الثابتة</h3><button type="button" onclick="closeFixedModal()" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button></div>
+<div class="grid grid-cols-3 gap-2">
+<select id="fCat" class="border rounded p-1.5 bg-white"><option value="entry_instructions">تعليمات 1-10</option><option value="completion_instructions">تعليمات 11-15</option><option value="precautions">الاحتياطات</option><option value="ppe">PPE</option><option value="declaration">إقرارات</option></select>
+<select id="fKey" class="border rounded p-1.5 bg-white"><option value="all">عام</option><option value="mechanical_engineer">PM Eng</option><option value="electrical_engineer">CM Eng</option><option value="mechanical_supervisor">PM Sup</option><option value="electrical_supervisor">CM Sup</option><option value="safety_engineer">Safety Eng</option><option value="completion">إقرار الإنهاء</option></select>
+<button type="button" onclick="addFixed()" class="bg-emerald-600 text-white px-3 py-1.5 rounded font-bold">إضافة</button>
 </div>
+<textarea id="fTxt" class="w-full border rounded p-1.5" rows="2"></textarea>
+<div id="fixedTable" class="space-y-2 max-h-60 overflow-y-auto"></div>
+</div></div>
 
-<!-- مودال قص الإمضاء -->
+<div id="qrModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50"><div class="bg-white p-6 rounded-xl text-center space-y-3"><div id="qrBox" class="flex justify-center"></div><button type="button" onclick="closeQR()" class="bg-slate-300 px-4 py-1.5 rounded">إغلاق</button></div></div>
+
 <div id="cropModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-xl p-4 w-full max-w-md space-y-3">
-    <h3 class="font-bold text-base">قص صورة الإمضاء من الورقة</h3>
-    <p class="text-xs text-slate-500">اسحب المربع الأحمر على الإمضاء فقط ثم اضغط اعتماد.</p>
-    <div class="relative inline-block border"><canvas id="cropCanvas" width="360" height="240" class="max-w-full"></canvas></div>
-    <div class="flex justify-end gap-2">
-      <button type="button" onclick="closeCrop()" class="bg-slate-300 px-4 py-1.5 rounded">إلغاء</button>
-      <button type="button" onclick="confirmCrop()" class="bg-emerald-600 text-white px-4 py-1.5 rounded font-bold">اعتماد الإمضاء</button>
-    </div>
-  </div>
-</div>
+<div class="bg-white rounded-xl p-4 w-full max-w-md space-y-3">
+<h3 class="font-bold text-base">قص صورة الإمضاء</h3>
+<div class="relative inline-block border"><canvas id="cropCanvas" width="360" height="240" class="max-w-full"></canvas></div>
+<div class="flex justify-end gap-2"><button type="button" onclick="closeCrop()" class="bg-slate-300 px-4 py-1.5 rounded">إلغاء</button><button type="button" onclick="confirmCrop()" class="bg-emerald-600 text-white px-4 py-1.5 rounded font-bold">اعتماد</button></div>
+</div></div>
 
-<!-- مودال التقرير -->
 <div id="printModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50 overflow-y-auto">
-  <div class="bg-white rounded-xl p-4 w-full max-w-4xl my-6">
-    <div class="flex flex-wrap justify-between items-center gap-2 mb-3 no-print">
-      <h3 class="font-bold text-base">معاينة التصريح الرسمي</h3>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" onclick="downloadPDF()" class="bg-red-600 text-white px-3 py-1.5 rounded font-bold text-xs">تنزيل PDF</button>
-        <button type="button" onclick="downloadWord()" class="bg-blue-600 text-white px-3 py-1.5 rounded font-bold text-xs">تنزيل Word</button>
-        <button type="button" onclick="window.print()" class="bg-slate-600 text-white px-3 py-1.5 rounded text-xs">طباعة</button>
-        <button type="button" onclick="closePrintModal()" class="bg-slate-300 px-3 py-1.5 rounded text-xs">إغلاق</button>
-      </div>
-    </div>
-    <div id="printContent"></div>
-  </div>
+<div class="bg-white rounded-xl p-4 w-full max-w-4xl my-6">
+<div class="flex flex-wrap justify-between items-center gap-2 mb-3 no-print">
+<h3 class="font-bold">معاينة التقرير</h3>
+<div class="flex gap-2"><button type="button" onclick="downloadPDF()" class="bg-red-600 text-white px-3 py-1.5 rounded text-xs font-bold">PDF</button><button type="button" onclick="downloadWord()" class="bg-blue-600 text-white px-3 py-1.5 rounded text-xs font-bold">Word</button><button type="button" onclick="window.print()" class="bg-slate-600 text-white px-3 py-1.5 rounded text-xs">طباعة</button><button type="button" onclick="closePrintModal()" class="bg-slate-300 px-3 py-1.5 rounded text-xs">إغلاق</button></div>
 </div>
+<div id="printContent"></div>
+</div></div>
 </body>
 </html>
