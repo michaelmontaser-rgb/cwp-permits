@@ -17,6 +17,26 @@
   .sig-box{height:36px;display:flex;align-items:center;justify-content:center;}
   .sig-box img{max-height:34px;max-width:100%;}
   @media print{.no-print{display:none!important;}body{background:#fff!important;}.page-break{page-break-after:always;}}
+/* إصلاح تمرير الصفحة والنوافذ المنبثقة على اللابتوب والموبايل */
+html, body {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}
+
+/* جعل النوافذ المنبثقة تبدأ من فوق وتعمل سكرول لتحت بشكل سليم */
+.fixed.inset-0 {
+  align-items: flex-start !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+/* مسافة صغيرة فوق وتحت عشان النافذة متلزقش في الحواف */
+.fixed.inset-0 > div {
+  margin-top: 1rem !important;
+  margin-bottom: 1rem !important;
+}
 </style>
 </head>
 <body class="bg-slate-100 min-h-screen text-slate-800">
