@@ -8762,5 +8762,213 @@ ${p.safety_instructions || ""}</div>
   applyStyleToAllReports();
 })();
 </script>
+<!-- إجبار المهندس/المشرف على إضافة الفنيين قبل الإمضاء + إبقاء زر إضافة الفنيين دائمًا + تحسين شاشة اختيار الفنيين -->
+<script>
+(function () {
+
+  // ===== 1) منع الإمضاء قبل إضافة الفنيين =====
+  const origOpenApprove = window.openApprove;
+  window.openApprove = async function (pid) {
+    const p = permits.find(x => x.id === pid);
+    if (!p) return;
+
+    const pw = workers.filter(w => w.permit_id === pid);
+    let teamRequired = null;
+
+    if (currentUser.role === "mechanical_engineer" || currentUser.role === "mechanical_supervisor") teamRequired = "mechanical";
+    if (currentUser.role === "electrical_engineer" || currentUser.role === "electrical_supervisor") teamRequired = "electrical";
+
+    if (teamRequired) {
+      const teamWorkers = pw.filter(w => w.team === teamRequired);
+      if (teamWorkers.length === 0) {
+        alert("⚠️ لا يمكن إمضاء التصريح قبل إضافة فنيين فريق " + (teamRequired === "mechanical" ? "الميكانيكا" : "الكهرباء") + ".\nسيتم فتح شاشة تحديد الفنيين الآن.");
+        window.openAssignTech(pid);
+        return;
+      }
+    }
+
+    if (typeof origOpenApprove === "function") return origOpenApprove(pid);
+  };
+
+  // ===== 2) إبقاء زر إضافة الفنيين دائمًا وإظهار ملخص عدد الفنيين =====
+  const origRenderPermits = window.renderPermits;
+  window.renderPermits = function () {
+    if (typeof origRenderPermits === "function") origRenderPermits();
+
+    const allowedRoles = [
+      "mechanical_engineer", "electrical_engineer",
+      "mechanical_supervisor", "electrical_supervisor",
+      "safety_engineer", "admin"
+    ];
+    if (typeof currentUser === "undefined" || !currentUser || !allowedRoles.includes(currentUser.role)) return;
+
+    const box = document.getElementById("permitsList");
+    if (!box) return;
+
+    permits.forEach(p => {
+      const cards = Array.from(box.children);
+      const card = cards.find(c => c.textContent && c.textContent.includes(p.permit_no));
+      if (!card) return;
+
+      const pw = workers.filter(w => w.permit_id === p.id);
+      const mechCount = pw.filter(w => w.team === "mechanical").length;
+      const elecCount = pw.filter(w => w.team === "electrical").length;
+      const total = pw.length;
+
+      // ملخص عدد الفنيين
+      let sum = card.querySelector(".cwp-workers-summary");
+      if (!sum) {
+        sum = document.createElement("div");
+        sum.className = "cwp-workers-summary text-xs bg-indigo-50 border border-indigo-200 text-indigo-900 p-1.5 rounded mt-1";
+        const btnDiv = card.querySelector(".flex.flex-wrap.gap-2.pt-2");
+        if (btnDiv) card.insertBefore(sum, btnDiv);
+        else card.appendChild(sum);
+      }
+      sum.innerHTML = `<b>الفنيون المكلفون:</b> إجمالي (${total}) | ميكانيكا (${mechCount}) | كهرباء (${elecCount}) ${total === 0 ? '<span class="text-red-600 font-bold"> - ⚠️ لم يتم إضافة فنيين بعد!</span>' : ''}`;
+
+      // زر إضافة/تعديل الفنيين يفضل موجود
+      const btnDiv = card.querySelector(".flex.flex-wrap.gap-2.pt-2");
+      if (btnDiv && p.status !== "closed") {
+        let assignBtn = card.querySelector(".cwp-btn-assign");
+        if (!assignBtn) {
+          assignBtn = document.createElement("button");
+          assignBtn.type = "button";
+          assignBtn.className = "cwp-btn-assign bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 rounded text-sm font-bold";
+          btnDiv.prepend(assignBtn);
+        }
+        assignBtn.textContent = total === 0 ? "➕ إضافة فنيين (مطلوب)" : "➕ تعديل/إضافة فنيين";
+        assignBtn.onclick = () => window.openAssignTech(p.id);
+      }
+    });
+  };
+
+  // ===== 3) تحسين شاشة تحديد الفنيين (فلتر فريق + الحفاظ على الممضيين) =====
+  const origOpenAssignTech = window.openAssignTech;
+  window.openAssignTech = function (pid) {
+    assignPid = pid;
+    const p = permits.find(x => x.id === pid);
+
+    // ضبط المكان افتراضيًا
+    const areaSel = document.getElementById("assignArea");
+    if (areaSel && p) {
+      let loc = (p.location || "interior").toUpperCase();
+      if (loc.includes("ROOF")) areaSel.value = "roof";
+      else if (loc.includes("UNDER")) areaSel.value = "under frame";
+      else areaSel.value = "interior";
+    }
+
+    // إضافة فلتر الفريق لو مش موجود
+    const assignList = document.getElementById("assignList");
+    if (assignList && !document.getElementById("assignTeamFilter")) {
+      const filterWrap = document.createElement("div");
+      filterWrap.id = "assignTeamFilterWrap";
+      filterWrap.className = "mb-2";
+      filterWrap.innerHTML = `
+        <label class="text-xs font-bold block mb-1">اختر الفريق / Team:</label>
+        <select id="assignTeamFilter" onchange="window.__cwpRenderAssignList()" class="w-full border rounded p-1.5 bg-white text-xs">
+          <option value="mechanical">ميكانيكا / Mechanical</option>
+          <option value="electrical">كهرباء / Electrical</option>
+          <option value="all">الكل / All</option>
+        </select>
+      `;
+      assignList.parentElement.insertBefore(filterWrap, assignList);
+    }
+
+    const teamSel = document.getElementById("assignTeamFilter");
+    if (teamSel) {
+      if (currentUser.role === "electrical_engineer" || currentUser.role === "electrical_supervisor") teamSel.value = "electrical";
+      else if (currentUser.role === "mechanical_engineer" || currentUser.role === "mechanical_supervisor") teamSel.value = "mechanical";
+      else teamSel.value = "all";
+    }
+
+    window.__cwpRenderAssignList();
+    if (typeof safeShow === "function") safeShow("assignModal", true);
+  };
+
+  window.__cwpRenderAssignList = function () {
+    if (!assignPid) return;
+    const areaSel = document.getElementById("assignArea");
+    const teamSel = document.getElementById("assignTeamFilter");
+    const box = document.getElementById("assignList");
+    if (!box) return;
+
+    const area = areaSel ? areaSel.value : "interior";
+    const team = teamSel ? teamSel.value : "all";
+
+    box.innerHTML = "";
+    const existing = workers.filter(w => w.permit_id === assignPid).map(w => Number(w.worker_id));
+
+    let list = profilesList.filter(u => u.role === "technician");
+    if (team !== "all") list = list.filter(u => u.team === team);
+    list = list.filter(u => !u.work_area || u.work_area === area);
+
+    if (!list.length) {
+      box.innerHTML = `<div class="text-xs text-slate-500 p-2">لا يوجد فنيين مطابقين لهذا المكان/الفريق. يمكنك تغيير المكان أو الفريق من القوائم فوق.</div>`;
+      return;
+    }
+
+    list.forEach(t => {
+      const isChecked = existing.includes(Number(t.id));
+      const alreadySigned = workers.some(w => w.permit_id === assignPid && Number(w.worker_id) === Number(t.id) && w.signature_url);
+      box.innerHTML += `
+        <label class="flex items-center justify-between gap-2 border rounded p-2 text-sm ${alreadySigned ? 'bg-green-50' : ''}">
+          <span>
+            <input type="checkbox" value="${t.id}" data-name="${t.full_name}" data-team="${t.team}" class="assign-cb" ${isChecked ? "checked" : ""} ${alreadySigned ? "disabled" : ""}>
+            ${t.full_name} (${t.username}) - ${TEAM_NAMES[t.team] || t.team}
+          </span>
+          ${alreadySigned ? '<span class="text-[10px] text-green-700 font-bold">مضى بالفعل</span>' : ''}
+        </label>`;
+    });
+  };
+
+  window.renderAssignList = function () {
+    window.__cwpRenderAssignList();
+  };
+
+  window.saveAssignedTech = async function () {
+    try {
+      if (!assignPid) return;
+      const selectedCbs = Array.from(document.querySelectorAll(".assign-cb:checked")).filter(cb => !cb.disabled);
+      const selectedIds = selectedCbs.map(cb => Number(cb.value));
+
+      const existing = workers.filter(w => w.permit_id === assignPid);
+
+      // حذف غير المحددين فقط لو لم يمضوا بعد
+      for (const w of existing) {
+        if (!selectedIds.includes(Number(w.worker_id))) {
+          if (w.signature_url || w.exit_signature_url) {
+            alert("لا يمكن إزالة الفني " + w.worker_name + " لأنه قام بالإمضاء بالفعل.");
+            continue;
+          }
+          await db.from("permit_workers").delete().eq("id", w.id);
+        }
+      }
+
+      // إضافة الفنيين الجدد
+      for (const cb of selectedCbs) {
+        const already = existing.some(w => Number(w.worker_id) === Number(cb.value));
+        if (!already) {
+          await db.from("permit_workers").insert([{
+            permit_id: assignPid,
+            worker_id: Number(cb.value),
+            worker_name: cb.dataset.name,
+            team: cb.dataset.team,
+            safety_conditions_accepted: false
+          }]);
+        }
+      }
+
+      closeAssignModal();
+      await refreshData();
+    } catch (e) {
+      alert("خطأ في حفظ الفنيين: " + e.message);
+    }
+  };
+
+  if (typeof currentUser !== "undefined" && currentUser) {
+    setTimeout(() => { if (typeof renderPermits === "function") renderPermits(); }, 600);
+  }
+})();
+</script>
 </body>
 </html>
