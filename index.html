@@ -3131,5 +3131,239 @@ ${p.safety_instructions || ""}</div>
   };
 })();
 </script>
+<!-- تنسيق التعليمات سطر إنجليزي وتحته عربي + عزل خلفية الإمضاء ورفض الورقة الفارغة -->
+<script>
+(function () {
+
+  // ===== 1) دالة تحويل النص ثنائي اللغة إلى سطر إنجليزي وتحته سطر عربي =====
+  function formatBilingualToLines(text) {
+    if (!text) return "";
+    if (text.includes("\n")) return text;
+    const parts = text.split(/\s*\/\s*/);
+    if (parts.length < 2) return text;
+    let ar = "", en = "";
+    parts.forEach(p => {
+      if (/[\u0600-\u06FF]/.test(p)) ar = p.trim();
+      else en = p.trim();
+    });
+    if (!ar || !en) return parts.join("\n");
+    const mAr = ar.match(/^(\d+\s*[-.)]?\s*)/);
+    const mEn = en.match(/^(\d+\s*[-.)]?\s*)/);
+    let num = mAr ? mAr[1].trim() : (mEn ? mEn[1].trim() : "");
+    if (num && !num.match(/[-.)]$/)) num += "-";
+    const cleanAr = ar.replace(/^(\d+\s*[-.)]?\s*)/, "");
+    const cleanEn = en.replace(/^(\d+\s*[-.)]?\s*)/, "");
+    const prefix = num ? num + " " : "";
+    return `${prefix}${cleanEn}\n${prefix}${cleanAr}`;
+  }
+
+  // تغليف getFixed لتنسيق تعليمات الدخول والإنهاء تلقائياً
+  const origGetFixed = window.getFixed;
+  window.getFixed = function (cat) {
+    let arr = origGetFixed ? origGetFixed(cat) : [];
+    if (cat === "entry_instructions" || cat === "completion_instructions") {
+      arr = arr.map(formatBilingualToLines);
+    }
+    return arr;
+  };
+
+  // تحديث عرض بانر الفني ليحترم الأسطر الجديدة
+  window.renderBanners = function () {
+    const rB = document.getElementById("roleBanner");
+    const tB = document.getElementById("teamBanner");
+    const aB = document.getElementById("techAlertBanner");
+    if (rB) rB.classList.add("hidden");
+    if (tB) tB.classList.add("hidden");
+    if (aB) aB.classList.add("hidden");
+    if (typeof currentUser === "undefined" || !currentUser) return;
+
+    if (currentUser.role === "technician") {
+      const rules = getFixed("entry_instructions");
+      if (tB) {
+        tB.innerHTML = `<h3 class="font-bold text-amber-900 mb-1">تعليمات دخول العمل للفنيين (1-10)</h3>
+          <ul class="text-xs text-amber-950 space-y-2">
+            ${rules.map(x => `<li class="border-b pb-1">${x.replace(/\n/g, "<br>")}</li>`).join("")}
+          </ul>`;
+        tB.classList.remove("hidden");
+      }
+    } else {
+      const d = getDecl(currentUser.role);
+      if (d && rB) {
+        rB.innerHTML = `<h3 class="font-bold text-blue-900 mb-1">إقرار ${ROLE_NAMES[currentUser.role]}:</h3><p class="text-xs text-blue-950">${d}</p>`;
+        rB.classList.remove("hidden");
+      }
+    }
+  };
+
+  // تنسيق التعليمات القديمة المحفوظة في قاعدة البيانات عند عرض التقرير
+  const origBuildReport = window.buildReport;
+  window.buildReport = function (pid) {
+    const p = permits.find(x => x.id === pid);
+    if (p && p.safety_instructions) {
+      const formatted = p.safety_instructions
+        .split("\n")
+        .map(line => line.includes(" / ") ? formatBilingualToLines(line) : line)
+        .join("\n");
+      const oldVal = p.safety_instructions;
+      p.safety_instructions = formatted;
+      const html = origBuildReport ? origBuildReport(pid) : "";
+      p.safety_instructions = oldVal;
+      return html;
+    }
+    return origBuildReport ? origBuildReport(pid) : "";
+  };
+
+  // ===== 2) معالجة الإمضاء: عزل الخلفية + رفض الورقة الفارغة + قص الحواف =====
+  window.confirmCrop = async function () {
+    if (typeof cropperImage === "undefined" || !cropperImage) return;
+
+    const srcW = cropperImage.width;
+    const srcH = cropperImage.height;
+    const sx = Math.round(cropRect.x * srcW);
+    const sy = Math.round(cropRect.y * srcH);
+    const sw = Math.max(1, Math.round(cropRect.w * srcW));
+    const sh = Math.max(1, Math.round(cropRect.h * srcH));
+
+    const off = document.createElement("canvas");
+    off.width = Math.max(120, sw);
+    off.height = Math.max(60, sh);
+    const ctx = off.getContext("2d");
+    ctx.drawImage(cropperImage, sx, sy, sw, sh, 0, 0, off.width, off.height);
+
+    const w = off.width, h = off.height;
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+    const total = w * h;
+
+    // حساب سطوع البكسل والهيستوجرام
+    const hist = new Array(256).fill(0);
+    const lums = new Uint8Array(total);
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const l = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      lums[p] = l;
+      hist[l]++;
+    }
+
+    function percentile(ratio) {
+      const target = Math.floor(total * ratio);
+      let acc = 0;
+      for (let l = 0; l < 256; l++) {
+        acc += hist[l];
+        if (acc >= target) return l;
+      }
+      return 255;
+    }
+
+    const darkL = percentile(0.05); // مستوى الحبر
+    const bgL = percentile(0.90);   // مستوى الورق
+    const contrast = bgL - darkL;
+
+    if (contrast < 35) {
+      alert("لم يتم اكتشاف إمضاء واضح (الورقة تبدو فارغة أو الإضاءة غير كافية).\nيرجى إعادة التصوير على ورقة بيضاء بإضاءة جيدة وتكبير الإمضاء.");
+      return;
+    }
+
+    const bgCut = bgL - 15;
+    const inkCut = darkL + 10;
+
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      const l = lums[p];
+      let alpha = 0;
+      if (l <= inkCut) {
+        alpha = 255;
+      } else if (l >= bgCut) {
+        alpha = 0;
+      } else {
+        alpha = Math.round(255 * (bgCut - l) / Math.max(1, (bgCut - inkCut)));
+      }
+
+      if (alpha > 0) {
+        // جعل لون الحبر غامق وواضح مع الحفاظ على كونه أزرق/أسود
+        data[i] = Math.min(data[i], 90);
+        data[i + 1] = Math.min(data[i + 1], 90);
+        data[i + 2] = Math.min(data[i + 2], 110);
+        data[i + 3] = alpha;
+      } else {
+        data[i + 3] = 0;
+      }
+    }
+
+    // إزالة النقاط المتناثرة (ضجيج الخلفية)
+    const alphaCopy = new Uint8Array(total);
+    for (let p = 0; p < total; p++) alphaCopy[p] = data[p * 4 + 3];
+
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const p = y * w + x;
+        if (alphaCopy[p] > 0) {
+          let neighbors = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              if (alphaCopy[(y + dy) * w + (x + dx)] > 30) neighbors++;
+            }
+          }
+          if (neighbors <= 1) data[p * 4 + 3] = 0;
+        }
+      }
+    }
+
+    // التأكد من وجود حبر كافٍ وعدم كونها ورقة فارغة
+    let finalInk = 0;
+    let minX = w, maxX = 0, minY = h, maxY = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        if (data[p * 4 + 3] > 40) {
+          finalInk++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    const inkRatio = finalInk / total;
+    if (finalInk < 40 || inkRatio < 0.0015) {
+      alert("الإمضاء صغير جداً أو غير واضح. يرجى تكبير الإمضاء داخل مربع القص أو إعادة التصوير.");
+      return;
+    }
+    if (inkRatio > 0.85) {
+      alert("الصورة تحتوي على خلفية داكنة أو ظل شديد. يرجى تصوير الإمضاء على ورقة بيضاء بإضاءة جيدة.");
+      return;
+    }
+
+    // قص المساحات الشفافة حول الإمضاء
+    const pad = Math.max(6, Math.round(Math.max(maxX - minX, maxY - minY) * 0.05));
+    minX = Math.max(0, minX - pad);
+    minY = Math.max(0, minY - pad);
+    maxX = Math.min(w - 1, maxX + pad);
+    maxY = Math.min(h - 1, maxY + pad);
+
+    const trimW = maxX - minX + 1;
+    const trimH = maxY - minY + 1;
+
+    ctx.putImageData(imgData, 0, 0);
+
+    const finalCanvas = document.createElement("canvas");
+    finalCanvas.width = trimW;
+    finalCanvas.height = trimH;
+    finalCanvas.getContext("2d").drawImage(off, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+
+    finalCanvas.toBlob(async (blob) => {
+      if (!blob) return;
+      if (typeof closeCrop === "function") closeCrop();
+      if (typeof pendingAction === "function") await pendingAction(blob);
+    }, "image/png");
+  };
+
+  if (typeof currentUser !== "undefined" && currentUser) {
+    renderBanners();
+    renderPermits();
+  }
+})();
+</script>
 </body>
 </html>
