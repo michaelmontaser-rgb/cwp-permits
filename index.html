@@ -4736,5 +4736,47 @@ ${p.safety_instructions || ""}</div>
   }
 })();
 </script>
+<!-- عرض وقت الإمضاء ساعات ودقائق فقط بدون تاريخ أو ثواني -->
+<script>
+(function () {
+
+  const origToLocaleString = Date.prototype.toLocaleString;
+
+  // تخصيص عرض وقت الإمضاء: ساعات ودقائق فقط (HH:MM)
+  Date.prototype.toLocaleString = function (locales, options) {
+    if (locales === "ar-EG" || locales === "ar" || locales === "en-GB") {
+      const d = this;
+      const pad = n => String(n).padStart(2, "0");
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+    return origToLocaleString.apply(this, arguments);
+  };
+
+  // التأكد من أن أي وقت (HH:MM) داخل التقرير يظهر باتجاه LTR وبأرقام إنجليزية
+  const origBuildReport = window.buildReport;
+  window.buildReport = function (pid) {
+    let html = origBuildReport ? origBuildReport(pid) : "";
+    if (!html) return html;
+
+    // إزالة أي تاريخ مسبوق لوقت الإمضاء لو كان موجود من نسخة قديمة (YYYY-MM-DD HH:MM -> HH:MM)
+    html = html.replace(/\b\d{4}-\d{2}-\d{2}\s+(\d{2}:\d{2})\b/g, '$1');
+
+    // ضمان اتجاه LTR لأي وقت HH:MM غير ملفوف مسبقاً
+    html = html.replace(/(?<!<span[^>]*>)(\b\d{2}:\d{2}\b)(?![^<]*<\/span>)/g,
+      '<span dir="ltr" style="direction:ltr; unicode-bidi:embed; display:inline-block;">$1</span>');
+
+    return html;
+  };
+
+  // تحديث المعاينة لو الصفحة مفتوحة حالياً
+  if (typeof currentPermitId !== "undefined" && currentPermitId && typeof openPrintView === "function") {
+    const printModal = document.getElementById("printModal");
+    if (printModal && !printModal.classList.contains("hidden")) {
+      openPrintView(currentPermitId);
+    }
+  }
+
+})();
+</script>
 </body>
 </html>
