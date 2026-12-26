@@ -2148,5 +2148,38 @@ window.addEventListener("DOMContentLoaded", () => {
 })();
 </script>
 <!-- نهاية تحويل شاشة إصدار التصريح لصفحة كاملة مع حفظ المسودة -->
+<!-- إزالة القوائم القابلة للتمرير الداخلي وعرض كل العناصر تحت بعضها -->
+<style>
+  #cPrecautions,
+  #cPPE,
+  #techCheckboxes,
+  #assignList,
+  #fixedTable,
+  #proxyBox,
+  #usersModal .overflow-x-auto,
+  #usersModal .overflow-y-auto,
+  #fixedModal .overflow-y-auto,
+  #assignModal .overflow-y-auto,
+  #createModal .overflow-y-auto {
+    max-height: none !important;
+    height: auto !important;
+    overflow-y: visible !important;
+    overflow-x: visible !important;
+  }
+
+  /* جدول المستخدمين يمتد بعرض الصفحة عادي */
+  #usersModal table {
+    width: 100%;
+    table-layout: auto;
+  }
+
+  /* مسافة مريحة بين عناصر القوائم */
+  #cPrecautions > div,
+  #cPPE > div,
+  #assignList > label {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+</style>
 </body>
 </html>
