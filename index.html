@@ -9640,5 +9640,59 @@ ${p.safety_instructions || ""}</div>
   }
 })();
 </script>
+<!-- إخفاء قائمة المكان القديمة والاعتماد على الفريق فقط -->
+<script>
+(function () {
+
+  function hideAreaField() {
+    const areaSel = document.getElementById("uArea");
+    if (!areaSel) return;
+    const wrap = areaSel.closest("div");
+    if (wrap && wrap !== areaSel.parentElement) {
+      wrap.style.display = "none";
+    } else {
+      areaSel.style.display = "none";
+      if (areaSel.previousElementSibling) areaSel.previousElementSibling.style.display = "none";
+    }
+
+    const teamSel = document.getElementById("uTeam");
+    if (teamSel && teamSel.dataset.areaSync !== "1") {
+      teamSel.dataset.areaSync = "1";
+      const syncArea = () => {
+        const locTeams = ["roof", "interior", "under frame"];
+        if (locTeams.includes(teamSel.value)) {
+          areaSel.value = teamSel.value;
+        } else {
+          // ميكانيكا / كهرباء / عام تعمل في كل الأماكن
+          areaSel.value = "interior";
+        }
+      };
+      teamSel.addEventListener("change", syncArea);
+      syncArea();
+    }
+  }
+
+  // تشغيل عند فتح شاشة إدارة المستخدمين
+  const origOpenUsers = window.openUsersModal;
+  window.openUsersModal = function () {
+    if (typeof origOpenUsers === "function") origOpenUsers.apply(this, arguments);
+    setTimeout(hideAreaField, 100);
+  };
+
+  // وتأمين الحفظ لو النسخة الحالية بتقرأ من الحقل المخفي
+  const origSaveUser = window.saveUser;
+  window.saveUser = async function () {
+    const teamSel = document.getElementById("uTeam");
+    const areaSel = document.getElementById("uArea");
+    if (teamSel && areaSel) {
+      const locTeams = ["roof", "interior", "under frame"];
+      areaSel.value = locTeams.includes(teamSel.value) ? teamSel.value : "interior";
+    }
+    if (typeof origSaveUser === "function") return origSaveUser.apply(this, arguments);
+  };
+
+  setInterval(hideAreaField, 1000);
+})();
+</script>
 </body>
 </html>
