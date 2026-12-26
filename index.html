@@ -8970,5 +8970,178 @@ ${p.safety_instructions || ""}</div>
   }
 })();
 </script>
+<!-- توسيع الفرق: روف / انتريور / أندر فريم / كهرباء / ميكانيكا / عام + فلترة الفنيين -->
+<script>
+(function () {
+
+  // ===== 1) إضافة أسماء الفرق الجديدة للقاموس العام =====
+  if (typeof TEAM_NAMES !== "undefined") {
+    Object.assign(TEAM_NAMES, {
+      mechanical: "ميكانيكا",
+      electrical: "كهرباء",
+      general: "عام",
+      roof: "روف (Roof)",
+      interior: "انتريور (Interior)",
+      "under frame": "أندر فريم (Under Frame)"
+    });
+  }
+
+  const LOCATION_TEAMS = ["roof", "interior", "under frame"];
+  const TRADE_TEAMS = ["mechanical", "electrical", "general"];
+
+  // ===== 2) تعديل قائمة الفريق في شاشة إضافة/تعديل المستخدم =====
+  function updateTeamSelectOptions() {
+    const sel = document.getElementById("uTeam");
+    if (!sel) return;
+    if (sel.dataset.extended === "1") return;
+
+    const currentVal = sel.value;
+    sel.innerHTML = `
+      <option value="mechanical">ميكانيكا / Mechanical</option>
+      <option value="electrical">كهرباء / Electrical</option>
+      <option value="general">عام / General (مهندسين وسلامة)</option>
+      <option value="roof">روف / Roof</option>
+      <option value="interior">انتريور / Interior</option>
+      <option value="under frame">أندر فريم / Under Frame</option>
+    `;
+    sel.dataset.extended = "1";
+    if (currentVal && Array.from(sel.options).some(o => o.value === currentVal)) {
+      sel.value = currentVal;
+    }
+
+    // مزامنة المكان تلقائياً لو تم اختيار فريق مكان
+    sel.onchange = function () {
+      if (LOCATION_TEAMS.includes(sel.value)) {
+        const areaSel = document.getElementById("uArea");
+        if (areaSel) areaSel.value = sel.value;
+      }
+    };
+  }
+
+  // مراقبة فتح شاشة المستخدمين عشان نحدث القائمة
+  setInterval(updateTeamSelectOptions, 800);
+  document.addEventListener("DOMContentLoaded", updateTeamSelectOptions);
+
+  // ===== 3) تعديل دالة عرض الفنيين في شاشة تحديد الفنيين =====
+  window.__cwpRenderAssignList = function () {
+    if (!assignPid) return;
+    const areaSel = document.getElementById("assignArea");
+    const teamSel = document.getElementById("assignTeamFilter");
+    const box = document.getElementById("assignList");
+    if (!box) return;
+
+    const area = areaSel ? areaSel.value : "interior";
+    const teamFilter = teamSel ? teamSel.value : "all";
+
+    box.innerHTML = "";
+    const existing = workers.filter(w => w.permit_id === assignPid).map(w => Number(w.worker_id));
+
+    let list = profilesList.filter(u => u.role === "technician");
+
+    if (teamFilter !== "all") {
+      if (LOCATION_TEAMS.includes(teamFilter)) {
+        // فلتر مكان: الفنيين اللي فريقهم المكان ده أو مكان عملهم المكان ده
+        list = list.filter(u =>
+          u.team === teamFilter ||
+          ((!u.team || TRADE_TEAMS.includes(u.team)) && u.work_area === teamFilter)
+        );
+      } else {
+        // فلتر تخصص (ميكانيكا / كهرباء / عام): يظهر في المكان المختار سواء محدد مكانه أو لا
+        list = list.filter(u =>
+          u.team === teamFilter && (!u.work_area || u.work_area === area)
+        );
+      }
+    } else {
+      // الكل: نعرض فنيين المكان الحالي (سواء فريقهم مكان أو تخصص ومكانهم فاضي أو نفس المكان)
+      list = list.filter(u => {
+        if (LOCATION_TEAMS.includes(u.team)) return u.team === area;
+        return !u.work_area || u.work_area === area;
+      });
+    }
+
+    if (!list.length) {
+      box.innerHTML = `<div class="text-xs text-slate-500 p-2">لا يوجد فنيين مطابقين لهذا المكان/الفريق.</div>`;
+      return;
+    }
+
+    list.forEach(t => {
+      const isChecked = existing.includes(Number(t.id));
+      const alreadySigned = workers.some(w => w.permit_id === assignPid && Number(w.worker_id) === Number(t.id) && w.signature_url);
+      const teamLabel = (typeof TEAM_NAMES !== "undefined" && TEAM_NAMES[t.team]) ? TEAM_NAMES[t.team] : t.team;
+      box.innerHTML += `
+        <label class="flex items-center justify-between gap-2 border rounded p-2 text-sm ${alreadySigned ? 'bg-green-50' : ''}">
+          <span>
+            <input type="checkbox" value="${t.id}" data-name="${t.full_name}" data-team="${t.team}" class="assign-cb" ${isChecked ? "checked" : ""} ${alreadySigned ? "disabled" : ""}>
+            ${t.full_name} (${t.username}) - ${teamLabel}${t.work_area ? " - " + t.work_area : ""}
+          </span>
+          ${alreadySigned ? '<span class="text-[10px] text-green-700 font-bold">مضى بالفعل</span>' : ''}
+        </label>`;
+    });
+  };
+
+  // ===== 4) تعديل فلتر الفريق في شاشة تحديد الفنيين ليشمل الـ 6 فرق =====
+  const origOpenAssignTech = window.openAssignTech;
+  window.openAssignTech = function (pid) {
+    assignPid = pid;
+    const p = permits.find(x => x.id === pid);
+
+    const areaSel = document.getElementById("assignArea");
+    if (areaSel && p) {
+      let loc = (p.location || "interior").toUpperCase();
+      if (loc.includes("ROOF")) areaSel.value = "roof";
+      else if (loc.includes("UNDER")) areaSel.value = "under frame";
+      else areaSel.value = "interior";
+    }
+
+    const assignList = document.getElementById("assignList");
+    if (assignList) {
+      let filterWrap = document.getElementById("assignTeamFilterWrap");
+      if (!filterWrap) {
+        filterWrap = document.createElement("div");
+        filterWrap.id = "assignTeamFilterWrap";
+        filterWrap.className = "mb-2";
+        assignList.parentElement.insertBefore(filterWrap, assignList);
+      }
+      filterWrap.innerHTML = `
+        <label class="text-xs font-bold block mb-1">اختر الفريق / Team:</label>
+        <select id="assignTeamFilter" onchange="window.__cwpRenderAssignList()" class="w-full border rounded p-1.5 bg-white text-xs">
+          <option value="all">الكل / All</option>
+          <option value="roof">روف / Roof</option>
+          <option value="interior">انتريور / Interior</option>
+          <option value="under frame">أندر فريم / Under Frame</option>
+          <option value="electrical">كهرباء / Electrical</option>
+          <option value="mechanical">ميكانيكا / Mechanical</option>
+          <option value="general">عام / General</option>
+        </select>
+      `;
+
+      const teamSel = document.getElementById("assignTeamFilter");
+      if (teamSel) {
+        if (currentUser.role === "electrical_engineer" || currentUser.role === "electrical_supervisor") teamSel.value = "electrical";
+        else if (currentUser.role === "mechanical_engineer" || currentUser.role === "mechanical_supervisor") teamSel.value = "mechanical";
+        else teamSel.value = "all";
+      }
+    }
+
+    window.__cwpRenderAssignList();
+    if (typeof safeShow === "function") safeShow("assignModal", true);
+  };
+
+  // ===== 5) حفظ المستخدم: لو الفريق مكان نخليه يظبط المكان تلقائياً =====
+  const origSaveUser = window.saveUser;
+  window.saveUser = async function () {
+    const teamSel = document.getElementById("uTeam");
+    const areaSel = document.getElementById("uArea");
+    if (teamSel && areaSel && LOCATION_TEAMS.includes(teamSel.value)) {
+      areaSel.value = teamSel.value;
+    }
+    if (typeof origSaveUser === "function") return origSaveUser();
+  };
+
+  if (typeof currentUser !== "undefined" && currentUser) {
+    setTimeout(() => { if (typeof renderPermits === "function") renderPermits(); }, 500);
+  }
+})();
+</script>
 </body>
 </html>
