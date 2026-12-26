@@ -1212,5 +1212,220 @@ window.addEventListener("DOMContentLoaded", ()=>{
   }
 });
 </script>
+<!-- فصل خانة الاسم عن خانة التوقيع في التقرير -->
+<script>
+function buildReport(pid) {
+  const p = permits.find(x => x.id === pid);
+  if (!p) return "";
+  const pw = workers.filter(w => w.permit_id === pid);
+  const paInit = approvals.filter(a => a.permit_id === pid && a.phase !== "closure");
+  const paClo = approvals.filter(a => a.permit_id === pid && a.phase === "closure");
+  const pc = closures.filter(c => c.permit_id === pid);
+
+  const getSig = (arr, role) => {
+    const a = arr.find(x => x.role_required === role);
+    return a
+      ? {
+          name: a.approver_name || "",
+          time: a.signed_at ? new Date(a.signed_at).toLocaleString("ar-EG") : "",
+          url: a.signature_url || ""
+        }
+      : { name: "", time: "", url: "" };
+  };
+
+  const nameCell = s => `<td style="vertical-align:middle; font-size:10px; line-height:1.3;">
+    ${s.name || ""}
+    ${s.time ? `<div style="font-size:8px; color:#475569;">${s.time}</div>` : ""}
+  </td>`;
+
+  const sigCell = s => `<td style="vertical-align:middle;">
+    <div class="sig-box">${s.url ? `<img src="${s.url}" />` : ""}</div>
+  </td>`;
+
+  const sigRow = (title, s) => `
+    <tr>
+      <td style="font-weight:bold; width:18%;">${title}</td>
+      ${nameCell(s)}
+      ${sigCell(s)}
+    </tr>`;
+
+  const meI = getSig(paInit, "mechanical_engineer");
+  const elI = getSig(paInit, "electrical_engineer");
+  const msI = getSig(paInit, "mechanical_supervisor");
+  const esI = getSig(paInit, "electrical_supervisor");
+  const sfI = getSig(paInit, "safety_engineer");
+
+  const meC = getSig(paClo, "mechanical_engineer");
+  const elC = getSig(paClo, "electrical_engineer");
+  const msC = getSig(paClo, "mechanical_supervisor");
+  const esC = getSig(paClo, "electrical_supervisor");
+  const sfC = getSig(paClo, "safety_engineer");
+
+  const precRows = (p.precautions_data || []).map((r, i) =>
+    `<tr>
+      <td style="text-align:right">${i + 1}. ${r.text}</td>
+      <td>${r.value === "Yes" ? "✔" : ""}</td>
+      <td>${r.value === "No" ? "✔" : ""}</td>
+      <td>${r.value === "N/A" ? "✔" : ""}</td>
+    </tr>`
+  ).join("");
+
+  const ppeRows = (p.ppe_data || []).map(r =>
+    `<tr>
+      <td style="text-align:right">${r.text}</td>
+      <td>${r.used ? "✔" : ""}</td>
+      <td>${r.condition}</td>
+      <td>${r.note || ""}</td>
+    </tr>`
+  ).join("");
+
+  const wRows = Array.from({ length: 28 }).map((_, i) => {
+    const w = pw[i];
+    return `<tr>
+      <td>${i + 1}</td>
+      <td>${w ? w.worker_name : ""}</td>
+      <td>${w && w.exit_signature_url ? `<img src="${w.exit_signature_url}" style="max-height:22px"/>` : ""}</td>
+    </tr>`;
+  }).join("");
+
+  const authHead = `
+    <thead>
+      <tr>
+        <th style="width:18%;">Title / الصفة</th>
+        <th style="width:41%;">Name / الاسم</th>
+        <th style="width:41%;">Signature / التوقيع</th>
+      </tr>
+    </thead>`;
+
+  return `<div class="bg-white p-4 text-right" id="reportDoc" style="direction:rtl;">
+    <div class="page-break">
+      <div class="flex justify-between items-center border-b-2 border-slate-800 pb-1 mb-2">
+        <div style="direction:ltr"><img src="${LOGO_URL}" style="height:40px" onerror="this.style.display='none'"/></div>
+        <h1 class="font-bold text-base">COLD WORK PERMIT FORM / تصريح عمل</h1>
+        <div style="width:80px"></div>
+      </div>
+
+      <div class="flex justify-between text-xs font-bold mb-1 border p-1">
+        <div>Permit No: <u>${p.permit_no}</u></div>
+        <div>Date: <u>${p.work_date || ""}</u></div>
+        <div>Train: <u>${p.train_no || ""}</u></div>
+        <div>Track: <u>${p.track_no || ""}</u></div>
+      </div>
+
+      <div class="border p-1 text-xs mb-1"><b>1) Description:</b> ${p.work_description || ""}</div>
+
+      <div class="flex justify-around text-xs font-bold border p-1 mb-2">
+        <span>ROOF ${(p.work_types || []).includes("ROOF WORK") ? "☑" : "☐"}</span>
+        <span>INTERIOR ${(p.work_types || []).includes("INTERIOR WORK") ? "☑" : "☐"}</span>
+        <span>UNDERFRAME ${(p.work_types || []).includes("UNDERFRAME WORK") ? "☑" : "☐"}</span>
+        <span>MANUAL CLEANING ${(p.work_types || []).includes("MANUAL CLEANING") ? "☑" : "☐"}</span>
+      </div>
+
+      <table class="form-table mb-2">
+        <tr><th colspan="4">2) Duration / المدة</th></tr>
+        <tr>
+          <td>From: ${p.duration_from_date || ""} ${p.duration_from_time || ""}</td>
+          <td>To: ${p.duration_to_date || ""} ${p.duration_to_time || ""}</td>
+          <td colspan="2">Isolation: E:${p.isolation_data?.elec ? "☑" : "☐"} M:${p.isolation_data?.mech ? "☑" : "☐"} P:${p.isolation_data?.pneu ? "☑" : "☐"} | By:${p.isolation_data?.isolated_by || ""}</td>
+        </tr>
+      </table>
+
+      <table class="form-table">
+        <thead>
+          <tr>
+            <th style="text-align:right;width:75%">4) Precautions / الاحتياطات</th>
+            <th>Yes</th><th>No</th><th>N/A</th>
+          </tr>
+        </thead>
+        <tbody>${precRows}</tbody>
+      </table>
+    </div>
+
+    <div>
+      <table class="form-table mb-2">
+        <thead>
+          <tr>
+            <th style="text-align:right">5) Mandatory PPE</th>
+            <th>Used</th><th>Condition</th><th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>${ppeRows}</tbody>
+      </table>
+
+      <div class="border p-1 mb-2 text-xs whitespace-pre-line"><b>Entry Instructions (1-10):</b>
+${p.safety_instructions || ""}</div>
+
+      <div class="grid grid-cols-2 gap-2 mb-2">
+        <div class="border p-1">
+          <b class="text-xs">6) Issuing Authority / جهة الإصدار</b>
+          <div class="text-[10px] mb-1">${getDecl("mechanical_engineer")}</div>
+          <table class="form-table">
+            ${authHead}
+            <tbody>
+              ${sigRow("PM Eng", meI)}
+              ${sigRow("CM Eng", elI)}
+              ${sigRow("PM Sup", msI)}
+              ${sigRow("CM Sup", esI)}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="border p-1">
+          <b class="text-xs">7) Approval Authority / جهة الموافقة</b>
+          <div class="text-[10px] mb-1">${getDecl("safety_engineer")}</div>
+          <table class="form-table">
+            ${authHead}
+            <tbody>
+              ${sigRow("Safety Eng", sfI)}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 mb-2">
+        <div class="border p-1">
+          <b class="text-xs">8) Completion / الإنهاء</b>
+          <table class="form-table">
+            ${authHead}
+            <tbody>
+              ${sigRow("PM Eng", meC)}
+              ${sigRow("CM Eng", elC)}
+              ${sigRow("PM Sup", msC)}
+              ${sigRow("CM Sup", esC)}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="border p-1">
+          <b class="text-xs">Completion Instructions (11-15)</b>
+          <div class="text-[10px] whitespace-pre-line">${getFixed("completion_instructions").join("\n")}</div>
+        </div>
+      </div>
+
+      <div class="border p-1 mb-2">
+        <b class="text-xs">9) Permit Audit / Safety Eng / مراجعة وفحص الموقع</b>
+        <table class="form-table mt-1">
+          ${authHead}
+          <tbody>
+            ${sigRow("Safety Eng", sfC)}
+          </tbody>
+        </table>
+        ${pc[0] ? `<div class="text-[10px] mt-1"><b>إغلاق:</b> ${pc[0].closure_instructions}</div>` : ""}
+      </div>
+
+      <table class="form-table mt-2">
+        <thead>
+          <tr>
+            <th style="width:10%">No</th>
+            <th style="width:45%">Name (Tech Exit) / الاسم</th>
+            <th style="width:45%">Exit Signature / التوقيع</th>
+          </tr>
+        </thead>
+        <tbody>${wRows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+</script>
 </body>
 </html>
