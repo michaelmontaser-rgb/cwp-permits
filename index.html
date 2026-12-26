@@ -7637,5 +7637,765 @@ ${p.safety_instructions || ""}</div>
   }
 })();
 </script>
+<!-- تقرير A4 صفحتين مطابق للفورم + إصلاح التعليمات وعزل الطاقة + حماية كاملة للفنيين -->
+<script>
+(function () {
+
+  // ===== 1) ستايل التقرير والحماية =====
+  const styleEl = document.createElement("style");
+  styleEl.textContent = `
+    #reportDoc.cwp-a4 {
+      width: 198mm;
+      max-width: 100%;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: Arial, 'Segoe UI', Tahoma, sans-serif;
+      font-size: 7.4px;
+      line-height: 1.22;
+      box-sizing: border-box;
+    }
+    #reportDoc.cwp-a4 table {
+      border-collapse: collapse;
+      width: 100%;
+      table-layout: fixed;
+    }
+    #reportDoc.cwp-a4 td, #reportDoc.cwp-a4 th {
+      border: 1px solid #0f172a;
+      padding: 1.5px 2px;
+      vertical-align: middle;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+      word-break: break-word;
+      font-family: Arial, 'Segoe UI', Tahoma, sans-serif;
+    }
+    #reportDoc.cwp-a4 .th { background: #eef2f7; font-weight: bold; text-align: center; font-size: 7px; }
+    #reportDoc.cwp-a4 .sec-title {
+      background: #eef2f7;
+      font-weight: bold;
+      text-align: center;
+      font-size: 7.8px;
+      padding: 2px;
+    }
+    #reportDoc.cwp-a4 .tiny { font-size: 6.7px; line-height: 1.18; }
+    #reportDoc.cwp-a4 .inst-text { font-size: 9px; line-height: 1.25; }
+    #reportDoc.cwp-a4 .inst-block { margin-bottom: 4px; page-break-inside: avoid; }
+    #reportDoc.cwp-a4 .worker-row td { height: 3.4mm; padding: 0 2px; }
+    #reportDoc.cwp-a4 .sig img { max-height: 19px; max-width: 100%; }
+    #reportDoc.cwp-a4 .ltr { direction: ltr !important; text-align: left !important; unicode-bidi: embed; }
+    #reportDoc.cwp-a4 .rtl { direction: rtl !important; text-align: right !important; unicode-bidi: embed; }
+    #reportDoc.cwp-a4 .center { text-align: center !important; }
+    #reportDoc.cwp-a4 .cwp-page { page-break-after: always; break-after: page; }
+    #reportDoc.cwp-a4 .cwp-page:last-child { page-break-after: auto; break-after: auto; }
+
+    /* حماية الفني */
+    body.tech-protected, body.tech-protected * {
+      -webkit-user-select: none !important;
+      -moz-user-select: none !important;
+      -ms-user-select: none !important;
+      user-select: none !important;
+      -webkit-touch-callout: none !important;
+    }
+    #techShield {
+      position: fixed;
+      inset: 0;
+      z-index: 999999;
+      background: #7f1d1d;
+      color: #fff;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 22px;
+      font-weight: bold;
+      padding: 30px;
+      font-family: Arial, sans-serif;
+    }
+    @media print {
+      @page { size: A4 portrait; margin: 4mm; }
+      .no-print { display: none !important; }
+      body.tech-protected * { display: none !important; }
+      body.tech-protected::after {
+        content: "غير مسموح للفنيين بطباعة أو تصدير أو تصوير التصريح";
+        display: block !important;
+        font-size: 24px;
+        font-weight: bold;
+        text-align: center;
+        padding-top: 120px;
+        color: #b91c1c;
+      }
+    }
+  `;
+  document.head.appendChild(styleEl);
+
+  if (!document.getElementById("techShield")) {
+    const sh = document.createElement("div");
+    sh.id = "techShield";
+    sh.innerHTML = "⛔ غير مسموح للفنيين بمعاينة أو طباعة أو تصوير أو تصدير التصريح";
+    document.body.appendChild(sh);
+  }
+
+  function isTech() {
+    return typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician";
+  }
+
+  function showTechShield(ms) {
+    if (!isTech()) return;
+    const sh = document.getElementById("techShield");
+    if (!sh) return;
+    sh.style.display = "flex";
+    clearTimeout(window.__techShieldTimer);
+    window.__techShieldTimer = setTimeout(() => { sh.style.display = "none"; }, ms || 2500);
+  }
+
+  function applyTechProtection() {
+    if (isTech()) {
+      document.body.classList.add("tech-protected");
+      if (!window.__techProtectBound) {
+        window.__techProtectBound = true;
+        document.addEventListener("contextmenu", e => { e.preventDefault(); return false; });
+        document.addEventListener("copy", e => { e.preventDefault(); showTechShield(1500); return false; });
+        document.addEventListener("cut", e => { e.preventDefault(); return false; });
+        document.addEventListener("selectstart", e => { e.preventDefault(); return false; });
+        document.addEventListener("dragstart", e => { e.preventDefault(); return false; });
+        document.addEventListener("keydown", e => {
+          const k = (e.key || "").toLowerCase();
+          if (k === "printscreen" || k === "f12" ||
+              (e.ctrlKey && ["p", "s", "u", "c"].includes(k)) ||
+              (e.ctrlKey && e.shiftKey && ["s", "i", "j", "c"].includes(k))) {
+            e.preventDefault();
+            showTechShield(3000);
+            return false;
+          }
+        });
+        document.addEventListener("keyup", e => {
+          if ((e.key || "").toLowerCase() === "printscreen") {
+            showTechShield(3000);
+            try { navigator.clipboard.writeText(""); } catch (err) {}
+          }
+        });
+        window.addEventListener("blur", () => {
+          if (isTech()) showTechShield(2500);
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (isTech() && document.hidden) showTechShield(2500);
+        });
+      }
+    } else {
+      document.body.classList.remove("tech-protected");
+      const sh = document.getElementById("techShield");
+      if (sh) sh.style.display = "none";
+    }
+  }
+
+  // ===== 2) دوال مساعدة للنصوص ثنائية اللغة =====
+  function stripNum(s) {
+    return String(s || "").replace(/^\s*\d+\s*[-.)]*\s*/, "").trim();
+  }
+
+  // تقسيم آمن لا يقطع train/coach أو القطار/العربة
+  function splitBilingualSafe(text) {
+    const s = String(text || "").trim();
+    if (!s) return { ar: "", en: "" };
+
+    // لو فيه سطرين أو أكتر
+    if (s.includes("\n")) {
+      const lines = s.split("\n").map(x => x.trim()).filter(Boolean);
+      let ar = "", en = "";
+      lines.forEach(l => {
+        const p = splitOneLine(l);
+        if (p.ar) ar = ar ? ar + " " + p.ar : p.ar;
+        if (p.en) en = en ? en + " " + p.en : p.en;
+      });
+      return { ar: stripNum(ar), en: stripNum(en) };
+    }
+    return splitOneLine(s);
+  }
+
+  function splitOneLine(line) {
+    const s = String(line || "").trim();
+    const hasAr = /[\u0600-\u06FF]/.test(s);
+    const hasEn = /[A-Za-z]/.test(s);
+
+    if (hasAr && !hasEn) return { ar: stripNum(s), en: "" };
+    if (hasEn && !hasAr) return { en: stripNum(s), ar: "" };
+
+    // فيه الاتنين: ندور على " / " (بمسافات حولها) تفصل بين كتلة عربية وكتلة إنجليزية
+    const parts = s.split(/\s+\/\s+/);
+    if (parts.length >= 2) {
+      let arParts = [], enParts = [];
+      parts.forEach(p => {
+        if (/[\u0600-\u06FF]/.test(p) && !/[A-Za-z]/.test(p)) arParts.push(p);
+        else if (/[A-Za-z]/.test(p) && !/[\u0600-\u06FF]/.test(p)) enParts.push(p);
+        else {
+          // لو مختلط، نصنف حسب الأغلبية
+          if (/[\u0600-\u06FF]/.test(p)) arParts.push(p);
+          else enParts.push(p);
+        }
+      });
+      if (arParts.length || enParts.length) {
+        return { ar: stripNum(arParts.join(" ")), en: stripNum(enParts.join(" ")) };
+      }
+    }
+    // لو مفيش فاصل واضح
+    return /[\u0600-\u06FF]/.test(s) ? { ar: stripNum(s), en: "" } : { en: stripNum(s), ar: "" };
+  }
+
+  // تجميع التعليمات كأزواج (1..10) عربي ثم إنجليزي
+  function parseInstructionPairs(rawOrArray, fallbackCat, expectedCount) {
+    let sourceItems = [];
+
+    if (Array.isArray(rawOrArray) && rawOrArray.length) {
+      sourceItems = rawOrArray.slice();
+    } else if (typeof rawOrArray === "string" && rawOrArray.trim()) {
+      const lines = rawOrArray.split("\n").map(x => x.trim()).filter(Boolean);
+      // لو كل سطر فيه عربي + إنجليزي مفصولين بـ /
+      const hasBilingualLines = lines.some(l => /[\u0600-\u06FF]/.test(l) && /[A-Za-z]/.test(l));
+      if (hasBilingualLines && lines.length <= expectedCount + 3) {
+        sourceItems = lines;
+      } else {
+        // لو السطور متبادلة عربي/إنجليزي
+        let arList = [], enList = [];
+        lines.forEach(l => {
+          const clean = stripNum(l);
+          if (/[\u0600-\u06FF]/.test(clean)) arList.push(clean);
+          else if (/[A-Za-z]/.test(clean)) enList.push(clean);
+        });
+        const n = Math.max(arList.length, enList.length);
+        for (let i = 0; i < n; i++) {
+          sourceItems.push((arList[i] || "") + " / " + (enList[i] || ""));
+        }
+      }
+    }
+
+    if (!sourceItems.length && typeof getFixed === "function") {
+      sourceItems = getFixed(fallbackCat) || [];
+    }
+
+    let pairs = sourceItems.map(x => splitBilingualSafe(x)).filter(p => p.ar || p.en);
+
+    // دمج أي عنصرين متتاليين أحدهما عربي فقط والآخر إنجليزي فقط
+    if (pairs.length < expectedCount) {
+      const merged = [];
+      for (let i = 0; i < pairs.length; i++) {
+        const cur = pairs[i], nxt = pairs[i + 1];
+        if (cur.ar && !cur.en && nxt && !nxt.ar && nxt.en) {
+          merged.push({ ar: cur.ar, en: nxt.en });
+          i++;
+        } else if (!cur.ar && cur.en && nxt && nxt.ar && !nxt.en) {
+          merged.push({ ar: nxt.ar, en: cur.en });
+          i++;
+        } else {
+          merged.push(cur);
+        }
+      }
+      pairs = merged;
+    }
+
+    // لو النتيجة أقل من المطلوب، نكمل من الافتراضي
+    if (pairs.length < expectedCount && typeof getFixed === "function") {
+      const fb = (getFixed(fallbackCat) || []).map(x => splitBilingualSafe(x));
+      fb.forEach((p, idx) => {
+        if (idx >= pairs.length && (p.ar || p.en)) pairs.push(p);
+      });
+    }
+
+    return pairs.slice(0, expectedCount);
+  }
+
+  function renderInstructionPairs(pairs, startNum) {
+    return pairs.map((p, i) => {
+      const n = startNum + i;
+      return `<div class="inst-block">
+        ${p.ar ? `<div class="rtl inst-text"><b>${n}- </b>${p.ar}</div>` : ""}
+        ${p.en ? `<div class="ltr inst-text" style="padding-left:3px;"><b>${n}- </b>${p.en}</div>` : ""}
+      </div>`;
+    }).join("");
+  }
+
+  // ===== 3) جدول الفنيين 14 و 14 جنب بعض =====
+  function workersTable14x2(pw, isExit) {
+    let rows = "";
+    for (let i = 0; i < 14; i++) {
+      const w1 = pw[i];
+      const w2 = pw[i + 14];
+      const s1 = w1 ? (isExit ? w1.exit_signature_url : w1.signature_url) : "";
+      const s2 = w2 ? (isExit ? w2.exit_signature_url : w2.signature_url) : "";
+      rows += `<tr class="worker-row">
+        <td class="center" style="width:4%;">${i + 1}</td>
+        <td class="rtl" style="width:20%; font-size:6.4px;">${w1 ? w1.worker_name : ""}</td>
+        <td class="center sig" style="width:26%;">${s1 ? `<img src="${s1}" />` : ""}</td>
+        <td class="center" style="width:4%;">${i + 15}</td>
+        <td class="rtl" style="width:20%; font-size:6.4px;">${w2 ? w2.worker_name : ""}</td>
+        <td class="center sig" style="width:26%;">${s2 ? `<img src="${s2}" />` : ""}</td>
+      </tr>`;
+    }
+    return `<table>
+      <colgroup>
+        <col style="width:4%"><col style="width:20%"><col style="width:26%">
+        <col style="width:4%"><col style="width:20%"><col style="width:26%">
+      </colgroup>
+      <tr class="th">
+        <th>No</th><th>Name / الاسم</th><th>Signature / التوقيع</th>
+        <th>No</th><th>Name / الاسم</th><th>Signature / التوقيع</th>
+      </tr>
+      ${rows}
+    </table>`;
+  }
+
+  // ===== 4) جدول إمضاءات المسؤولين (صفة / اسم / توقيع / وقت HH:MM) =====
+  function sigTable(rows) {
+    const head = `<tr class="th">
+      <th style="width:18%;">Title / الصفة</th>
+      <th style="width:30%;">Name / الاسم</th>
+      <th style="width:34%;">Signature / التوقيع</th>
+      <th style="width:18%;">Time / الوقت</th>
+    </tr>`;
+    const body = rows.map(([title, s]) => `<tr>
+      <td class="center" style="font-weight:bold;">${title}</td>
+      <td class="center" style="font-size:6.6px;">${s.name || ""}</td>
+      <td class="center sig" style="height:7.5mm;">${s.url ? `<img src="${s.url}" />` : ""}</td>
+      <td class="center ltr" style="font-size:6.8px;">${s.time || ""}</td>
+    </tr>`).join("");
+    return `<table>${head}${body}</table>`;
+  }
+
+  function hm(dateStr) {
+    if (!dateStr) return "";
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return "";
+    const p = n => String(n).padStart(2, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  // ===== 5) بناء التقرير النهائي A4 صفحتين =====
+  window.buildReport = function (pid) {
+    const p = permits.find(x => x.id === pid);
+    if (!p) return "";
+
+    const pw = workers.filter(w => w.permit_id === pid);
+    const paInit = approvals.filter(a => a.permit_id === pid && a.phase !== "closure");
+    const paClo = approvals.filter(a => a.permit_id === pid && a.phase === "closure");
+    const pc = closures.filter(c => c.permit_id === pid);
+
+    const getSig = (arr, role) => {
+      const a = arr.find(x => x.role_required === role);
+      return a ? { name: a.approver_name || "", time: hm(a.signed_at), url: a.signature_url || "" } : { name: "", time: "", url: "" };
+    };
+
+    const meI = getSig(paInit, "mechanical_engineer");
+    const elI = getSig(paInit, "electrical_engineer");
+    const msI = getSig(paInit, "mechanical_supervisor");
+    const esI = getSig(paInit, "electrical_supervisor");
+    const sfI = getSig(paInit, "safety_engineer");
+
+    const meC = getSig(paClo, "mechanical_engineer");
+    const elC = getSig(paClo, "electrical_engineer");
+    const msC = getSig(paClo, "mechanical_supervisor");
+    const esC = getSig(paClo, "electrical_supervisor");
+    const sfC = getSig(paClo, "safety_engineer");
+
+    const iso = p.isolation_data || {};
+    const isoName = iso.isolated_by_name || iso.isolated_by || "";
+    const isoUrl = iso.isolated_signature_url || "";
+
+    const wt = p.work_types || [];
+    const cRoof = wt.includes("ROOF WORK") ? "☑" : "☐";
+    const cInt = wt.includes("INTERIOR WORK") ? "☑" : "☐";
+    const cUnder = wt.includes("UNDERFRAME WORK") ? "☑" : "☐";
+    const cMan = wt.includes("MANUAL CLEANING") ? "☑" : "☐";
+
+    const ext = p.extension_data || {};
+
+    // تعليمات الدخول 1-10 (عربي وتحته إنجليزي بنفس الرقم)
+    const entryPairs = parseInstructionPairs(p.safety_instructions || (typeof getFixed === "function" ? getFixed("entry_instructions") : []), "entry_instructions", 10);
+    const entryHtml = renderInstructionPairs(entryPairs, 1);
+
+    // تعليمات الإنهاء 11-15
+    const compPairs = parseInstructionPairs((typeof getFixed === "function" ? getFixed("completion_instructions") : []), "completion_instructions", 5);
+    const compHtml = renderInstructionPairs(compPairs, 11);
+
+    // الاحتياطات 19 بند
+    const precautionsArr = (p.precautions_data && p.precautions_data.length)
+      ? p.precautions_data
+      : (typeof getFixed === "function" ? getFixed("precautions") : []).map(t => ({ text: t, value: "Yes" }));
+
+    const precRows = precautionsArr.map((r, i) => {
+      const pair = splitBilingualSafe(r.text);
+      return `<tr style="page-break-inside:avoid;">
+        <td class="rtl">
+          <div class="rtl inst-text"><b>${i + 1}- </b>${pair.ar}</div>
+          <div class="ltr inst-text" style="padding-left:3px;"><b>${i + 1}- </b>${pair.en}</div>
+        </td>
+        <td class="center" style="width:6%; font-weight:bold;">${r.value === "Yes" ? "✔" : ""}</td>
+        <td class="center" style="width:6%; font-weight:bold;">${r.value === "No" ? "✔" : ""}</td>
+        <td class="center" style="width:6%; font-weight:bold;">${r.value === "N/A" ? "✔" : ""}</td>
+      </tr>`;
+    }).join("");
+
+    // PPE 10 بنود
+    const ppeArr = (p.ppe_data && p.ppe_data.length)
+      ? p.ppe_data
+      : (typeof getFixed === "function" ? getFixed("ppe") : []).map(t => ({ text: t, used: false, condition: "Good", note: "" }));
+
+    const ppeRows = ppeArr.map(r => {
+      const pair = splitBilingualSafe(r.text);
+      return `<tr style="page-break-inside:avoid;">
+        <td class="rtl" style="width:44%;">
+          <div class="rtl" style="font-size:7px;">${pair.ar}</div>
+          <div class="ltr" style="font-size:6.6px;">${pair.en}</div>
+        </td>
+        <td class="center" style="width:10%; font-weight:bold;">${r.used ? "✔" : ""}</td>
+        <td class="center" style="width:18%; font-size:6.6px;">${r.condition === "Bad" ? "Not Good" : "Good"}</td>
+        <td class="rtl" style="width:28%; font-size:6.6px;">${r.note || ""}</td>
+      </tr>`;
+    }).join("");
+
+    // صفوف LOTO 1-3 مطابقة للورقة
+    const lotoRow = (n, val) => {
+      const loc = (val || "").trim();
+      const has = loc !== "" && loc !== "-";
+      return `<tr>
+        <td style="width:38%; vertical-align:top; padding:2px;">
+          <div class="ltr" style="font-weight:bold; font-size:7px;">LOTO (${n}) Location:</div>
+          <div class="rtl" style="font-weight:bold; font-size:7px; text-align:left;">مكان القفل</div>
+          <div class="center" style="border-bottom:1px dotted #333; min-height:11px; font-weight:bold; font-size:8px; margin-top:1px;">
+            ${has ? loc : ""}
+          </div>
+        </td>
+        <td style="width:62%; vertical-align:top; padding:2px;">
+          <div class="ltr" style="font-weight:bold; font-size:7px;">
+            Isolated By: <span class="rtl" style="direction:rtl; display:inline;">معزولة بواسطة:</span>
+          </div>
+          <div class="center" style="border-bottom:1px dotted #333; min-height:14px; margin-top:1px;">
+            ${has ? `<span style="font-weight:bold; font-size:7.2px;">${isoName}</span>${isoUrl ? ` <img src="${isoUrl}" style="max-height:16px; vertical-align:middle;" />` : ""}` : ""}
+          </div>
+        </td>
+      </tr>`;
+    };
+
+    const DECL_ISSUE_AR = "لقد قرأت وفهمت وقبلت متطلبات وتعليمات هذا التصريح، وسوف أضمن أن كل شخص يعمل تحت إشرافي سيتقيد بدقة بكل ما ورد في هذا التصريح، وقد تحققت من استكمال الاستعدادات والاحتياطات المطلوبة";
+    const DECL_ISSUE_EN = "I have read, understood and accept the requirements of this permit, I will ensure that everyone working under my supervision will strictly follow the requirements of this permit, I have checked the required Preparations and Precautions";
+
+    const DECL_APP_AR = "أشهد أنه من الآمن العمل في المنطقة / المهام المغطاة أعلاه وأن جميع إجراءات السلامة المفصلة في العزل والاحتياطات قد تم تنفيذها وهي في مكانها";
+    const DECL_APP_EN = "I certify that it is safe to work in the area/on the task detailed above and that all safety measures detailed in isolation and precautions have been carried out and in place";
+
+    const DECL_COMP_AR = "أقر بموجب هذا بأن العمل الذي صدر من أجله التصريح قد اكتمل الآن وأن جميع الأشخاص قد أخلوا مكان العمل/القطار/العربة، ولا يسمح لهم بالعودة بدون إذن، وأنه لا يتم ترك أي أدوات أو معدات، والسماح بتوصيل الطاقة/بمغادرة القطار";
+    const DECL_COMP_EN = "I hereby certify that the work for which the permit was issued is now completed, and that all persons have evacuated train/coach, not allowed to return without permission, that no tools and equipment are left behind, and Permit to connect power/departure of the train";
+
+    const DECL_AUD_AR = "لقد قمت بإجراء التدقيق/التحقق من هذا التصريح وتطبيقه في القطار/العربة، ويتم الالتزام بكل الاحتياطات والمتطلبات بدقة، والسماح بتوصيل الطاقة/بمغادرة القطار/العربة";
+    const DECL_AUD_EN = "I have carried out audit/check of this permit and its application at the train/coach, all precautions and requirements are strictly being adhered to, and Permit to connect power/departure of the train";
+
+    return `
+    <div id="reportDoc" class="cwp-a4" dir="rtl">
+      <!-- ============ صفحة 1 (الوش) ============ -->
+      <div class="cwp-page">
+        <table style="border:none; margin-bottom:2px;" dir="ltr">
+          <tr>
+            <td style="border:none; width:22%; text-align:left;">
+              <img src="${LOGO_URL}" style="height:30px;" onerror="this.style.display='none'" />
+            </td>
+            <td style="border:none; width:56%; text-align:center;">
+              <div style="font-size:11.5px; font-weight:bold;">COLD WORK PERMIT FORM</div>
+              <div style="font-size:11.5px; font-weight:bold;">تصريح عمل</div>
+            </td>
+            <td style="border:none; width:22%;"></td>
+          </tr>
+        </table>
+
+        <table style="margin-bottom:2px;" dir="ltr">
+          <tr style="font-weight:bold; font-size:7.4px;">
+            <td style="width:28%;">Permit No: <u>${p.permit_no || ""}</u></td>
+            <td style="width:24%;">Date: <u>${p.work_date || ""}</u></td>
+            <td style="width:24%;">Train: <u>${p.train_no || ""}</u></td>
+            <td style="width:24%;">Track: <u>${p.track_no || ""}</u></td>
+          </tr>
+        </table>
+
+        <table style="margin-bottom:2px;">
+          <tr><td class="rtl"><b>1) Description of Work / وصف العمل:</b> ${p.work_description || ""}</td></tr>
+        </table>
+
+        <table style="margin-bottom:2px; font-weight:bold; font-size:7.2px;" dir="ltr">
+          <tr>
+            <td style="width:25%;">${cRoof} ROOF WORK</td>
+            <td style="width:25%;">${cInt} INTERIOR WORK</td>
+            <td style="width:25%;">${cUnder} UNDERFRAME WORK</td>
+            <td style="width:25%;">${cMan} MANUAL CLEANING</td>
+          </tr>
+        </table>
+
+        <!-- جدول الفنيين 14×2 + تعليمات الدخول 1-10 -->
+        <table style="margin-bottom:2px;">
+          <tr>
+            <td style="width:47%; vertical-align:top; padding:0;">
+              <div class="sec-title" style="border:1px solid #0f172a; border-bottom:none;">أسماء وإمضاءات الفنيين عند الفتح / Workers Entry Signatures</div>
+              ${workersTable14x2(pw, false)}
+            </td>
+            <td style="width:53%; vertical-align:top; padding:2px 3px;">
+              <div class="sec-title" style="margin-bottom:2px;">تعليمات دخول والعمل (1-10) / Entry Train/Coach and Work Instruction</div>
+              ${entryHtml}
+            </td>
+          </tr>
+        </table>
+
+        <!-- 2) المدة -->
+        <table style="margin-bottom:2px;" dir="ltr">
+          <tr><th colspan="6" class="sec-title">2) Duration of Permit (Maximum 12 Hours) / مدة التصريح</th></tr>
+          <tr class="center" style="font-size:6.6px;">
+            <td style="width:16%; font-weight:bold;">Effective from<br>اعتباراً من</td>
+            <td style="width:17%;">Date / التاريخ<br><b>${p.duration_from_date || ""}</b></td>
+            <td style="width:17%;">Time / الوقت<br><b>${p.duration_from_time || ""}</b></td>
+            <td style="width:16%; font-weight:bold;">Expires at<br>ينتهي في</td>
+            <td style="width:17%;">Date / التاريخ<br><b>${p.duration_to_date || ""}</b></td>
+            <td style="width:17%;">Time / الوقت<br><b>${p.duration_to_time || ""}</b></td>
+          </tr>
+          <tr>
+            <td colspan="2" class="rtl tiny">إذا كان التصريح يحتاج تمديد، يرجى تحديد تاريخ ووقت الانتهاء / If Permit expiry needs Extension, mention end date and time</td>
+            <td class="center">${ext.date || ""}</td>
+            <td class="center">${ext.time || ""}</td>
+            <td colspan="2" class="center sig">${ext.signature_url ? `<img src="${ext.signature_url}" />` : ""}</td>
+          </tr>
+        </table>
+
+        <!-- 3) عزل الطاقة -->
+        <table style="margin-bottom:2px;" dir="ltr">
+          <tr>
+            <td class="sec-title" style="width:50%; text-align:left;">3) Power Isolation</td>
+            <td class="sec-title" style="width:50%; text-align:right; direction:rtl;">3) عزل الطاقة:</td>
+          </tr>
+          <tr class="center" style="font-weight:bold; font-size:7.2px;">
+            <td style="width:33.33%;">
+              Electrical Isolation <span style="font-size:11px;">${iso.elec ? "☑" : "☐"}</span> <span class="rtl">عزل كهربائي</span>
+            </td>
+            <td style="width:33.33%;">
+              Mechanical Isolation <span style="font-size:11px;">${iso.mech ? "☑" : "☐"}</span> <span class="rtl">عزل ميكانيكي</span>
+            </td>
+            <td style="width:33.34%;">
+              Pneumatic Isolation <span style="font-size:11px;">${iso.pneu ? "☑" : "☐"}</span> <span class="rtl">العزل الهوائي</span>
+            </td>
+          </tr>
+          ${lotoRow(1, iso.loto1)}
+          ${lotoRow(2, iso.loto2)}
+          ${lotoRow(3, iso.loto3)}
+        </table>
+
+        <!-- 4) الاحتياطات 19 -->
+        <table>
+          <tr class="th">
+            <th style="width:82%; text-align:right;">4) Preparations and Precautions / الاستعدادات والاحتياطات</th>
+            <th style="width:6%;">Yes</th>
+            <th style="width:6%;">No</th>
+            <th style="width:6%;">N/A</th>
+          </tr>
+          ${precRows}
+        </table>
+      </div>
+
+      <!-- ============ صفحة 2 (الضهر) ============ -->
+      <div class="cwp-page">
+        <!-- 5) PPE -->
+        <table style="margin-bottom:2px;">
+          <tr class="th">
+            <th style="text-align:right; width:44%;">5) Mandatory PPE / مهمات الوقاية الشخصية</th>
+            <th style="width:10%;">Used</th>
+            <th style="width:18%;">Condition</th>
+            <th style="width:28%;">Notes</th>
+          </tr>
+          ${ppeRows}
+        </table>
+
+        <!-- 6 و 7 -->
+        <table style="margin-bottom:2px;">
+          <tr>
+            <td style="width:50%; vertical-align:top; padding:0;">
+              <div class="sec-title">6) Issuing Authority / جهة الإصدار</div>
+              <div class="tiny" style="padding:2px;">
+                <div class="rtl">${DECL_ISSUE_AR}</div>
+                <div class="ltr">${DECL_ISSUE_EN}</div>
+              </div>
+              ${sigTable([["PM Sup.", msI], ["CM Sup.", esI], ["PM Eng.", meI], ["CM Eng.", elI]])}
+            </td>
+            <td style="width:50%; vertical-align:top; padding:0;">
+              <div class="sec-title">7) Approval Authority / جهة الموافقة</div>
+              <div class="tiny" style="padding:2px;">
+                <div class="rtl">${DECL_APP_AR}</div>
+                <div class="ltr">${DECL_APP_EN}</div>
+              </div>
+              ${sigTable([["Safety Eng.", sfI]])}
+            </td>
+          </tr>
+        </table>
+
+        <!-- 8 + تعليمات الإنهاء 11-15 -->
+        <table style="margin-bottom:2px;">
+          <tr>
+            <td style="width:50%; vertical-align:top; padding:0;">
+              <div class="sec-title">8) Completion / الإنهاء</div>
+              <div class="tiny" style="padding:2px;">
+                <div class="rtl">${DECL_COMP_AR}</div>
+                <div class="ltr">${DECL_COMP_EN}</div>
+              </div>
+              ${sigTable([["PM Sup.", msC], ["CM Sup.", esC], ["PM Eng.", meC], ["CM Eng.", elC]])}
+            </td>
+            <td style="width:50%; vertical-align:top; padding:2px 3px;">
+              <div class="sec-title" style="margin-bottom:2px;">Completion Work Instruction (11-15) / تعليمات انتهاء العمل</div>
+              ${compHtml}
+            </td>
+          </tr>
+        </table>
+
+        <!-- جدول الفنيين 14×2 عند الخروج -->
+        <div class="sec-title" style="border:1px solid #0f172a; border-bottom:none; margin-top:1px;">
+          أسماء وإمضاءات الفنيين عند القفل والخروج / Workers Exit Signatures
+        </div>
+        <table style="margin-bottom:2px;">
+          ${workersTable14x2(pw, true)}
+        </table>
+
+        <!-- 9) المراجعة -->
+        <table>
+          <tr>
+            <td>
+              <div class="sec-title">9) Permit Audit or Worksite check / مراجعة التصريح أو فحص موقع العمل</div>
+              <div class="tiny" style="padding:2px;">
+                <div class="rtl">${DECL_AUD_AR}</div>
+                <div class="ltr">${DECL_AUD_EN}</div>
+              </div>
+              ${sigTable([["Safety Eng.", sfC]])}
+              ${pc[0] ? `<div class="tiny rtl" style="padding:2px;"><b>ملاحظات الإغلاق:</b> ${pc[0].closure_instructions}</div>` : ""}
+            </td>
+          </tr>
+        </table>
+      </div>
+    </div>`;
+  };
+
+  // ===== 6) منع الفنيين من المعاينة أو الطباعة أو التصدير =====
+  window.openPrintView = function (pid) {
+    applyTechProtection();
+    if (isTech()) {
+      showTechShield(3000);
+      alert("غير مسموح للفنيين بمعاينة أو طباعة أو تصدير التصريح");
+      return;
+    }
+    if (typeof currentPermitId !== "undefined") currentPermitId = pid;
+    const el = document.getElementById("printContent");
+    if (el) el.innerHTML = buildReport(pid);
+    const modal = document.getElementById("printModal");
+    if (modal) { modal.classList.remove("hidden"); modal.classList.add("flex"); }
+  };
+
+  // ===== 7) تصدير PDF مضبوط A4 =====
+  window.downloadPDF = function () {
+    applyTechProtection();
+    if (isTech()) { showTechShield(3000); alert("غير مسموح للفنيين بتصدير PDF"); return; }
+    const el = document.getElementById("reportDoc");
+    if (!el) return;
+
+    // استنساخ لضمان ثبات الاتجاهات والخطوط داخل html2canvas
+    const clone = el.cloneNode(true);
+    clone.style.width = "198mm";
+    clone.style.padding = "0";
+    const wrapper = document.createElement("div");
+    wrapper.style.position = "fixed";
+    wrapper.style.left = "-9999px";
+    wrapper.style.top = "0";
+    wrapper.style.background = "#fff";
+    wrapper.appendChild(clone);
+    document.body.appendChild(wrapper);
+
+    html2pdf().set({
+      margin: [4, 4, 4, 4],
+      filename: `permit_${currentPermitId || "report"}.pdf`,
+      image: { type: "jpeg", quality: 0.98 },
+      html2canvas: {
+        scale: 2,
+        useCORS: true,
+        logging: false,
+        scrollY: 0,
+        windowWidth: 900,
+        onclone: (clonedDoc) => {
+          // فرض الاتجاهات على كل خلية عربي/إنجليزي
+          clonedDoc.querySelectorAll(".rtl").forEach(x => {
+            x.setAttribute("dir", "rtl");
+            x.style.direction = "rtl";
+            x.style.textAlign = "right";
+          });
+          clonedDoc.querySelectorAll(".ltr").forEach(x => {
+            x.setAttribute("dir", "ltr");
+            x.style.direction = "ltr";
+            x.style.textAlign = "left";
+          });
+        }
+      },
+      jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"], after: ".cwp-page" }
+    }).from(clone).save().then(() => {
+      document.body.removeChild(wrapper);
+    }).catch(() => {
+      try { document.body.removeChild(wrapper); } catch(e) {}
+    });
+  };
+
+  // ===== 8) تصدير Word مطابق A4 صفحتين =====
+  window.downloadWord = function () {
+    applyTechProtection();
+    if (isTech()) { showTechShield(3000); alert("غير مسموح للفنيين بتصدير Word"); return; }
+    const el = document.getElementById("reportDoc");
+    if (!el) return;
+
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll(".cwp-page").forEach(pg => {
+      pg.style.pageBreakAfter = "always";
+    });
+
+    const wordCss = `
+      @page WordSection1 { size: 595.3pt 841.9pt; margin: 12pt 12pt 12pt 12pt; mso-page-orientation: portrait; }
+      div.WordSection1 { page: WordSection1; }
+      body { font-family: Arial, 'Segoe UI', Tahoma, sans-serif; direction: rtl; font-size: 7pt; margin:0; }
+      table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+      td, th { border: 1px solid #0f172a; padding: 1px 2px; vertical-align: middle; font-family: Arial, sans-serif; }
+      .th, .sec-title { background: #eef2f7; font-weight: bold; text-align: center; }
+      .ltr { direction: ltr; text-align: left; }
+      .rtl { direction: rtl; text-align: right; }
+      .center { text-align: center; }
+      .tiny { font-size: 6.5pt; }
+      .inst-text { font-size: 8.5pt; line-height: 1.25; }
+      .inst-block { margin-bottom: 3pt; }
+      img { max-height: 18px; }
+    `;
+
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" dir="rtl">
+      <head><meta charset="utf-8"><style>${wordCss}</style></head>
+      <body><div class="WordSection1">${clone.outerHTML}</div></body></html>`;
+
+    const blob = new Blob(["\ufeff", html], { type: "application/msword" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `permit_${currentPermitId || "report"}.doc`;
+    a.click();
+  };
+
+  // ===== 9) إخفاء زر المعاينة/التصدير عن الفني =====
+  const origRender = window.renderPermits;
+  window.renderPermits = function () {
+    applyTechProtection();
+    if (typeof origRender === "function") origRender();
+    if (isTech()) {
+      document.querySelectorAll("#permitsList button").forEach(btn => {
+        const txt = btn.textContent || "";
+        if (txt.includes("معاينة") || txt.includes("PDF") || txt.includes("Word") || txt.includes("تصدير") || txt.includes("طباعة")) {
+          btn.remove();
+        }
+      });
+    }
+  };
+
+  if (typeof currentUser !== "undefined" && currentUser) {
+    applyTechProtection();
+    renderPermits();
+  }
+})();
+</script>
 </body>
 </html>
