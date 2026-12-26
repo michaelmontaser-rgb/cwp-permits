@@ -451,9 +451,17 @@ function genPassword() {
   return s;
 }
 function genBarcode() { return "CWP-" + Math.floor(100000 + Math.random() * 900000); }
-function logAction(a, d) {
-  if (db) db.from("audit_log").insert([{ user_name: currentUser ? currentUser.full_name : "system", action: a, details: d }]).catch(() => {});
-}
+async function logAction(a, d) {
+  if (!db) return;
+  try {
+    await db.from("audit_log").insert([{
+      user_name: currentUser ? currentUser.full_name : "system",
+      action: a,
+      details: d
+    }]);
+  } catch (e) {
+    console.warn("Audit log failed:", e);
+  }
 
 /* ====== الترحيب والسلوجن ====== */
 function updateWelcomeHeader() {
