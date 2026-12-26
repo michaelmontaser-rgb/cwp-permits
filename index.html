@@ -3095,5 +3095,41 @@ ${p.safety_instructions || ""}</div>
   if (typeof currentUser !== "undefined" && currentUser) renderPermits();
 })();
 </script>
+<!-- قلب اتجاه صف بيانات التصريح العلوي ليطابق ترتيب الفورم الأصلي -->
+<script>
+(function () {
+  const fixTopRow = function () {
+    const doc = document.getElementById("reportDoc");
+    if (!doc) return;
+    const rows = Array.from(doc.querySelectorAll("div"));
+    const topRow = rows.find(el => el.textContent.includes("Permit No:") && el.className.includes("justify-between"));
+    if (topRow) {
+      // عكس الاتجاه ليكون Permit No على الشمال و Track على اليمين
+      topRow.style.direction = "ltr";
+      topRow.querySelectorAll("div").forEach(d => {
+        d.style.textAlign = "left";
+      });
+    }
+  };
+
+  // نغلف دوال المعاينة والتصدير عشان نطبق التعديل تلقائياً
+  const origOpenPrint = window.openPrintView;
+  window.openPrintView = function (pid) {
+    if (typeof origOpenPrint === "function") origOpenPrint(pid);
+    setTimeout(fixTopRow, 50);
+  };
+
+  const origBuild = window.buildReport;
+  window.buildReport = function (pid) {
+    let html = origBuild ? origBuild(pid) : "";
+    // تعديل مباشر لو الصف موجود بالنص قبل العرض
+    html = html.replace(
+      '<div class="flex justify-between text-xs font-bold mb-1 border p-1">',
+      '<div class="flex justify-between text-xs font-bold mb-1 border p-1" style="direction:ltr;" dir="ltr">'
+    );
+    return html;
+  };
+})();
+</script>
 </body>
 </html>
