@@ -1503,5 +1503,257 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 });
 </script>
+<!-- بداية التابة التعليمية التفاعلية (للسلامة والأدمن فقط) -->
+<div id="trainingModal" class="fixed inset-0 bg-slate-100 z-50 hidden overflow-y-auto p-4 no-print">
+  <div class="max-w-6xl mx-auto space-y-4">
+    <div class="bg-emerald-800 text-white p-4 rounded-xl shadow flex justify-between items-center">
+      <div>
+        <h2 class="font-bold text-lg">الدليل التعليمي التفاعلي والشرح (Demo)</h2>
+        <p class="text-xs text-emerald-100">خاص بمهندس السلامة والمدير لشرح دورة التصريح، الأدوار، والقفل خطوة بخطوة.</p>
+      </div>
+      <button type="button" onclick="closeTrainingModal()" class="bg-white text-emerald-900 px-4 py-1.5 rounded font-bold text-xs">إغلاق والرجوع للتصاريح</button>
+    </div>
+    <div id="demoContainer"></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  let demoState = {
+    rolePreview: "technician",
+    workTypes: ["ROOF WORK"],
+    techs: [
+      { name: "أحمد محمد (ميكانيكا)", team: "mechanical", entered: false, exit: false },
+      { name: "كريم حسن (كهرباء)", team: "electrical", entered: false, exit: false },
+      { name: "محمود علي (ميكانيكا)", team: "mechanical", entered: false, exit: false }
+    ],
+    initSigned: { mechanical_engineer: false, electrical_engineer: false, mechanical_supervisor: false, electrical_supervisor: false, safety_engineer: false },
+    closeSigned: { mechanical_supervisor: false, electrical_supervisor: false, mechanical_engineer: false, electrical_engineer: false, safety_engineer: false },
+    finalClosed: false
+  };
+
+  function isManager() {
+    try {
+      return currentUser && (currentUser.role === "safety_engineer" || currentUser.role === "admin");
+    } catch (e) { return false; }
+  }
+
+  // إضافة زر التابة فوق أول ما الصفحة تفتح
+  function injectTrainingButton() {
+    const appScreen = document.getElementById("appScreen");
+    if (!appScreen || appScreen.classList.contains("hidden") || !isManager()) {
+      const existing = document.getElementById("btnOpenTrainingTab");
+      if (existing) existing.remove();
+      return;
+    }
+    if (document.getElementById("btnOpenTrainingTab")) return;
+
+    const main = appScreen.querySelector("main");
+    if (!main) return;
+
+    const bar = document.createElement("div");
+    bar.className = "bg-white p-2 rounded-xl shadow flex flex-wrap gap-2 no-print";
+    bar.innerHTML = `<button type="button" id="btnOpenTrainingTab" onclick="openTrainingModal()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-lg font-bold text-xs">📚 الدليل التعليمي والشرح التفاعلي (Demo)</button>`;
+    main.prepend(bar);
+  }
+
+  window.openTrainingModal = function() {
+    renderTrainingDemo();
+    document.getElementById("trainingModal").classList.remove("hidden");
+  };
+  window.closeTrainingModal = function() {
+    document.getElementById("trainingModal").classList.add("hidden");
+  };
+
+  window.setDemoRole = function(r) { demoState.rolePreview = r; renderTrainingDemo(); };
+  window.toggleDemoWorkType = function(cb) {
+    if (cb.checked) { if (!demoState.workTypes.includes(cb.value)) demoState.workTypes.push(cb.value); }
+    else { demoState.workTypes = demoState.workTypes.filter(x => x !== cb.value); }
+    renderTrainingDemo();
+  };
+  window.demoSignInit = function(r) { demoState.initSigned[r] = true; renderTrainingDemo(); };
+  window.demoTechEntry = function(i) { demoState.techs[i].entered = true; renderTrainingDemo(); };
+  window.demoTechExit = function(i) { demoState.techs[i].entered = true; demoState.techs[i].exit = true; renderTrainingDemo(); };
+  window.demoSignClose = function(role) {
+    const techPending = demoState.techs.filter(t => !t.exit).length;
+    const supPending = !demoState.closeSigned.mechanical_supervisor || !demoState.closeSigned.electrical_supervisor;
+    if ((role === "mechanical_supervisor" || role === "electrical_supervisor") && techPending > 0) {
+      alert("مقفول: باقي فنيين لم يمضوا خروج! (" + techPending + " فني)");
+      return;
+    }
+    if ((role === "mechanical_engineer" || role === "electrical_engineer") && (techPending > 0 || supPending)) {
+      alert("مقفول: لازم الفنيين وبعدهم المشرفين يمضوا الأول!");
+      return;
+    }
+    demoState.closeSigned[role] = true;
+    renderTrainingDemo();
+  };
+  window.demoFinalClose = function() {
+    demoState.closeSigned.safety_engineer = true;
+    demoState.finalClosed = true;
+    renderTrainingDemo();
+  };
+  window.resetDemo = function() {
+    demoState = {
+      rolePreview: "technician",
+      workTypes: ["ROOF WORK"],
+      techs: [
+        { name: "أحمد محمد (ميكانيكا)", team: "mechanical", entered: false, exit: false },
+        { name: "كريم حسن (كهرباء)", team: "electrical", entered: false, exit: false },
+        { name: "محمود علي (ميكانيكا)", team: "mechanical", entered: false, exit: false }
+      ],
+      initSigned: { mechanical_engineer: false, electrical_engineer: false, mechanical_supervisor: false, electrical_supervisor: false, safety_engineer: false },
+      closeSigned: { mechanical_supervisor: false, electrical_supervisor: false, mechanical_engineer: false, electrical_engineer: false, safety_engineer: false },
+      finalClosed: false
+    };
+    renderTrainingDemo();
+  };
+
+  function safeFixed(cat, fallback) {
+    try { const r = getFixed(cat); return (r && r.length) ? r : fallback; } catch(e) { return fallback; }
+  }
+  function safeDecl(role) {
+    try { return getDecl(role) || ""; } catch(e) { return ""; }
+  }
+
+  function renderTrainingDemo() {
+    const c = document.getElementById("demoContainer");
+    if (!c) return;
+
+    const techPending = demoState.techs.filter(t => !t.exit);
+    const supPending = ["mechanical_supervisor", "electrical_supervisor"].filter(r => !demoState.closeSigned[r]);
+    const roleNames = (typeof ROLE_NAMES !== "undefined") ? ROLE_NAMES : {technician:"فني", safety_engineer:"مهندس السلامة", mechanical_engineer:"مهندس الميكانيكا", electrical_engineer:"مهندس الكهرباء", mechanical_supervisor:"مشرف الميكانيكا", electrical_supervisor:"مشرف الكهرباء"};
+
+    const entryRules = safeFixed("entry_instructions", [
+      "ممنوع بدء أي أعمال قبل إصدار تصريح العمل وتوقيعه من المسؤولين.",
+      "ممنوع بدء الصيانة قبل عزل الطاقة (LOTO).",
+      "الالتزام بارتداء مهمات الوقاية الشخصية."
+    ]);
+    const compRules = safeFixed("completion_instructions", [
+      "التأكد من عدم ترك معدات أو أدوات أو مهمات وقاية في مكان العمل.",
+      "التأكد من نظافة المكان بعد انتهاء العمل."
+    ]);
+
+    const rolePreviewContent = () => {
+      const r = demoState.rolePreview;
+      if (r === "technician") {
+        return `<div class="bg-amber-50 border-r-4 border-amber-500 p-3 rounded text-xs">
+          <b class="text-amber-900">شاشة الفني تشوف إيه؟</b>
+          <p class="mt-1">يشوف فقط التصاريح النشطة المكلف بها هو شخصياً + تعليمات فريقه (1-10) + لا يرى إقرارات المهندسين أو المشرفين.</p>
+          <ul class="mt-2 list-disc pr-4 space-y-1">${entryRules.map((x,i)=>`<li>${i+1}. ${x}</li>`).join("")}</ul>
+        </div>`;
+      }
+      if (r === "safety_engineer") {
+        return `<div class="bg-blue-50 border-r-4 border-blue-600 p-3 rounded text-xs">
+          <b class="text-blue-900">شاشة مهندس السلامة (Safety Eng) تشوف إيه؟</b>
+          <p class="mt-1">ينشئ التصريح، يحدد المهندسين والمشرفين والفنيين، يعتمد نهائياً، ويقفل التصريح، وعنده صلاحية التوقيع بالنيابة.</p>
+          <p class="mt-2 italic">${safeDecl("safety_engineer")}</p>
+        </div>`;
+      }
+      return `<div class="bg-blue-50 border-r-4 border-blue-600 p-3 rounded text-xs">
+        <b class="text-blue-900">شاشة ${roleNames[r] || r} تشوف إيه؟</b>
+        <p class="mt-2 italic">${safeDecl(r)}</p>
+      </div>`;
+    };
+
+    c.innerHTML = `
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div class="bg-white p-4 rounded-xl shadow space-y-3">
+          <div class="flex justify-between items-center">
+            <h3 class="font-bold text-base text-emerald-700">1) محاكي الدورة والقفل (تفاعلي للشرح)</h3>
+            <button type="button" onclick="resetDemo()" class="bg-slate-200 px-3 py-1 rounded font-bold">إعادة ضبط المحاكي</button>
+          </div>
+
+          <div class="border p-2 rounded space-y-1">
+            <b>نوع العمل في المحاكي:</b>
+            <div class="flex flex-wrap gap-3">
+              <label><input type="checkbox" value="ROOF WORK" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("ROOF WORK")?"checked":""}> ROOF WORK</label>
+              <label><input type="checkbox" value="INTERIOR WORK" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("INTERIOR WORK")?"checked":""}> INTERIOR WORK</label>
+              <label><input type="checkbox" value="UNDERFRAME WORK" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("UNDERFRAME WORK")?"checked":""}> UNDERFRAME WORK</label>
+              <label><input type="checkbox" value="MANUAL CLEANING" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("MANUAL CLEANING")?"checked":""}> MANUAL CLEANING</label>
+            </div>
+          </div>
+
+          <div class="border p-2 rounded space-y-2">
+            <b>أ) مرحلة الإصدار والموافقة الابتدائية:</b>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="demoSignInit('safety_engineer')" class="${demoState.initSigned.safety_engineer?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">Safety Eng ${demoState.initSigned.safety_engineer?"✔":""}</button>
+              <button type="button" onclick="demoSignInit('mechanical_engineer')" class="${demoState.initSigned.mechanical_engineer?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">PM Eng ${demoState.initSigned.mechanical_engineer?"✔":""}</button>
+              <button type="button" onclick="demoSignInit('electrical_engineer')" class="${demoState.initSigned.electrical_engineer?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">CM Eng ${demoState.initSigned.electrical_engineer?"✔":""}</button>
+              <button type="button" onclick="demoSignInit('mechanical_supervisor')" class="${demoState.initSigned.mechanical_supervisor?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">PM Sup ${demoState.initSigned.mechanical_supervisor?"✔":""}</button>
+              <button type="button" onclick="demoSignInit('electrical_supervisor')" class="${demoState.initSigned.electrical_supervisor?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">CM Sup ${demoState.initSigned.electrical_supervisor?"✔":""}</button>
+            </div>
+          </div>
+
+          <div class="border p-2 rounded space-y-2">
+            <b>ب) الفنيون في المحاكي (دخول ثم خروج):</b>
+            ${demoState.techs.map((t,i)=>`
+              <div class="flex justify-between items-center border-b pb-1">
+                <span>${t.name}</span>
+                <div class="flex gap-1">
+                  <button type="button" onclick="demoTechEntry(${i})" class="${t.entered?'bg-green-600':'bg-amber-600'} text-white px-2 py-0.5 rounded">${t.entered?"دخل ✔":"إمضاء دخول"}</button>
+                  <button type="button" onclick="demoTechExit(${i})" class="${t.exit?'bg-green-600':'bg-slate-600'} text-white px-2 py-0.5 rounded">${t.exit?"خروج ✔":"إمضاء خروج"}</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+
+          <div class="border p-2 rounded space-y-2">
+            <b>ج) مرحلة الخروج والقفل (المشرفون ثم المهندسون):</b>
+            <div class="text-red-700 font-bold">
+              ${techPending.length ? `مقفول على المشرفين والمهندسين: باقي ${techPending.length} فني لم يمضِ خروج.` : "الفنيون كملوا خروج ✔ — الآن يُفتح للمشرفين."}
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="demoSignClose('mechanical_supervisor')" class="${demoState.closeSigned.mechanical_supervisor?'bg-green-600 text-white':(techPending.length?'bg-slate-300 text-slate-500':'bg-purple-600 text-white')} px-2 py-1 rounded">PM Sup خروج</button>
+              <button type="button" onclick="demoSignClose('electrical_supervisor')" class="${demoState.closeSigned.electrical_supervisor?'bg-green-600 text-white':(techPending.length?'bg-slate-300 text-slate-500':'bg-purple-600 text-white')} px-2 py-1 rounded">CM Sup خروج</button>
+              <button type="button" onclick="demoSignClose('mechanical_engineer')" class="${demoState.closeSigned.mechanical_engineer?'bg-green-600 text-white':(techPending.length||supPending.length?'bg-slate-300 text-slate-500':'bg-indigo-600 text-white')} px-2 py-1 rounded">PM Eng خروج</button>
+              <button type="button" onclick="demoSignClose('electrical_engineer')" class="${demoState.closeSigned.electrical_engineer?'bg-green-600 text-white':(techPending.length||supPending.length?'bg-slate-300 text-slate-500':'bg-indigo-600 text-white')} px-2 py-1 rounded">CM Eng خروج</button>
+            </div>
+            <div class="text-xs text-slate-600">
+              ${techPending.length>0 ? "سبب القفل: الفنيون لم يكملوا الخروج." : supPending.length>0 ? "الفنيون خلصوا. مقفول على المهندسين لحد ما المشرفين يمضوا." : "المشرفون خلصوا. مفتوح الآن للمهندسين."}
+            </div>
+            <button type="button" onclick="demoFinalClose()" class="${demoState.finalClosed?'bg-green-700':'bg-emerald-700'} text-white px-3 py-1.5 rounded font-bold">إقرار فحص الموقع والإغلاق النهائي (Safety)</button>
+            ${demoState.finalClosed?`<div class="text-green-700 font-bold">تم إغلاق التصريح نهائياً في المحاكي ✔</div>`:""}
+          </div>
+        </div>
+
+        <div class="space-y-4">
+          <div class="bg-white p-4 rounded-xl shadow space-y-2">
+            <h3 class="font-bold text-base text-indigo-700">2) محاكاة شاشة كل دور (للشرح)</h3>
+            <select onchange="setDemoRole(this.value)" class="w-full border rounded p-2 bg-white font-bold">
+              <option value="technician" ${demoState.rolePreview==="technician"?"selected":""}>فني (Technician)</option>
+              <option value="mechanical_engineer" ${demoState.rolePreview==="mechanical_engineer"?"selected":""}>مهندس الميكانيكا (PM Eng)</option>
+              <option value="electrical_engineer" ${demoState.rolePreview==="electrical_engineer"?"selected":""}>مهندس الكهرباء (CM Eng)</option>
+              <option value="mechanical_supervisor" ${demoState.rolePreview==="mechanical_supervisor"?"selected":""}>مشرف الميكانيكا (PM Sup)</option>
+              <option value="electrical_supervisor" ${demoState.rolePreview==="electrical_supervisor"?"selected":""}>مشرف الكهرباء (CM Sup)</option>
+              <option value="safety_engineer" ${demoState.rolePreview==="safety_engineer"?"selected":""}>مهندس السلامة (Safety Eng)</option>
+            </select>
+            ${rolePreviewContent()}
+          </div>
+
+          <div class="bg-white p-4 rounded-xl shadow space-y-2">
+            <h3 class="font-bold text-base text-amber-700">3) ملخص الصلاحيات والقفل</h3>
+            <ul class="space-y-1.5 list-disc pr-4">
+              <li><b>ممنوع الإمضاء بالنيابة:</b> كل شخص يمضي بحسابه فقط، والاسم والوقت ياخدهم النظام تلقائي.</li>
+              <li><b>المهندسون والمشرفون:</b> لا يستطيعون تعديل ما كتبه مهندس السلامة.</li>
+              <li><b>مرحلة الخروج:</b> الفنيون يمضوا خروج أولاً، ثم يُفتح للمشرفين، ثم يُفتح للمهندسين.</li>
+              <li><b>الملاحظات الداخلية:</b> تظهر لمهندس السلامة والأدمن فقط ولا تظهر في PDF أو Word.</li>
+            </ul>
+          </div>
+
+          <div class="bg-white p-4 rounded-xl shadow space-y-2">
+            <h3 class="font-bold text-base text-slate-700">4) تعليمات إنهاء العمل للفنيين (11-15)</h3>
+            <ol class="list-decimal pr-4 space-y-1">${compRules.map(x=>`<li>${x}</li>`).join("")}</ol>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // مراقبة ظهور الشاشة الرئيسية عشان نضيف الزر أول ما يسجل السيفتي أو الأدمن
+  setInterval(injectTrainingButton, 800);
+})();
+</script>
+<!-- نهاية التابة التعليمية -->
 </body>
 </html>
