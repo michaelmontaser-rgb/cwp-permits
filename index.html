@@ -3776,5 +3776,441 @@ ${p.safety_instructions || ""}</div>
   }
 })();
 </script>
+<!-- تحديث التقرير: فصل جدول المدة عن جدول عزل الطاقة وتطابق LOTO مع الفورم الأصلي -->
+<script>
+(function () {
+
+  function stripLeadingNum(s) {
+    return String(s || "").replace(/^\s*\d+\s*[-.)]*\s*/, "").trim();
+  }
+  function splitBilingual(raw) {
+    if (!raw) return { en: "", ar: "" };
+    const text = String(raw).trim();
+    if (text.includes("\n")) {
+      const lines = text.split("\n").map(x => x.trim()).filter(Boolean);
+      let en = "", ar = "";
+      lines.forEach(l => {
+        if (/[\u0600-\u06FF]/.test(l)) ar = ar ? (ar + " " + l) : l;
+        else en = en ? (en + " " + l) : l;
+      });
+      return { en: stripLeadingNum(en), ar: stripLeadingNum(ar) };
+    }
+    const parts = text.split(/\s*\/\s*/);
+    let en = "", ar = "";
+    if (parts.length >= 2) {
+      parts.forEach(p => {
+        if (/[\u0600-\u06FF]/.test(p)) ar = ar ? (ar + " " + p) : p;
+        else en = en ? (en + " " + p) : p;
+      });
+    } else {
+      if (/[\u0600-\u06FF]/.test(text)) ar = text;
+      else en = text;
+    }
+    return { en: stripLeadingNum(en), ar: stripLeadingNum(ar) };
+  }
+
+  function bilingualCell(num, raw, align = "right") {
+    const { en, ar } = splitBilingual(raw);
+    const nPrefix = num ? `<span style="font-weight:bold;">${num}- </span>` : "";
+    return `
+      ${en ? `<div dir="ltr" style="direction:ltr; text-align:left; font-family:Arial,sans-serif; font-size:9px; line-height:1.35; margin-bottom:2px;">${nPrefix}${en}</div>` : ""}
+      ${ar ? `<div dir="rtl" style="direction:rtl; text-align:${align}; font-family:'Segoe UI',Tahoma,Arial,sans-serif; font-size:9px; line-height:1.35;">${nPrefix}${ar}</div>` : ""}
+    `;
+  }
+
+  function bilingualPlain(raw) {
+    const { en, ar } = splitBilingual(raw);
+    return `
+      ${en ? `<div dir="ltr" style="direction:ltr; text-align:left; font-family:Arial,sans-serif; font-size:9.5px; line-height:1.4; margin-bottom:3px;">${en}</div>` : ""}
+      ${ar ? `<div dir="rtl" style="direction:rtl; text-align:right; font-family:'Segoe UI',Tahoma,Arial,sans-serif; font-size:9.5px; line-height:1.4;">${ar}</div>` : ""}
+    `;
+  }
+
+  window.buildReport = function (pid) {
+    const p = permits.find(x => x.id === pid);
+    if (!p) return "";
+
+    const pw = workers.filter(w => w.permit_id === pid);
+    const paInit = approvals.filter(a => a.permit_id === pid && a.phase !== "closure");
+    const paClo = approvals.filter(a => a.permit_id === pid && a.phase === "closure");
+    const pc = closures.filter(c => c.permit_id === pid);
+
+    const getSig = (arr, role) => {
+      const a = arr.find(x => x.role_required === role);
+      return a ? {
+        name: a.approver_name || "",
+        time: a.signed_at ? new Date(a.signed_at).toLocaleString("ar-EG") : "",
+        url: a.signature_url || ""
+      } : { name: "", time: "", url: "" };
+    };
+
+    const meI = getSig(paInit, "mechanical_engineer");
+    const elI = getSig(paInit, "electrical_engineer");
+    const msI = getSig(paInit, "mechanical_supervisor");
+    const esI = getSig(paInit, "electrical_supervisor");
+    const sfI = getSig(paInit, "safety_engineer");
+
+    const meC = getSig(paClo, "mechanical_engineer");
+    const elC = getSig(paClo, "electrical_engineer");
+    const msC = getSig(paClo, "mechanical_supervisor");
+    const esC = getSig(paClo, "electrical_supervisor");
+    const sfC = getSig(paClo, "safety_engineer");
+
+    const iso = p.isolation_data || {};
+    const isoRespRole = iso.responsible_role || "mechanical_engineer";
+    const isoSignName = iso.isolated_by_name || "";
+    const isoSignUrl = iso.isolated_signature_url || "";
+
+    const authSigRow = (title, s) => `
+      <tr>
+        <td style="border:1px solid #1e293b; padding:4px; text-align:center; font-weight:bold; width:18%; font-size:9.5px;">${title}</td>
+        <td style="border:1px solid #1e293b; padding:4px; text-align:center; width:41%; font-size:9.5px;">
+          <div style="font-weight:bold;">${s.name || ""}</div>
+          ${s.time ? `<div style="font-size:8px; color:#475569;">${s.time}</div>` : ""}
+        </td>
+        <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:41%; height:36px; vertical-align:middle;">
+          ${s.url ? `<img src="${s.url}" style="max-height:32px; max-width:100%;" />` : ""}
+        </td>
+      </tr>`;
+
+    const authHead = `
+      <tr style="background:#f1f5f9;">
+        <th style="border:1px solid #1e293b; padding:3px; width:18%; font-size:9.5px;">Title / الصفة</th>
+        <th style="border:1px solid #1e293b; padding:3px; width:41%; font-size:9.5px;">Name / الاسم</th>
+        <th style="border:1px solid #1e293b; padding:3px; width:41%; font-size:9.5px;">Signature / التوقيع</th>
+      </tr>`;
+
+    const precautionsArr = (p.precautions_data && p.precautions_data.length)
+      ? p.precautions_data
+      : getFixed("precautions").map(t => ({ text: t, value: "Yes" }));
+
+    const precRows = precautionsArr.map((r, i) => `
+      <tr style="page-break-inside:avoid;">
+        <td style="border:1px solid #1e293b; padding:3px 4px; text-align:right;">
+          ${bilingualCell(i + 1, r.text)}
+        </td>
+        <td style="border:1px solid #1e293b; padding:3px; text-align:center; font-weight:bold; width:7%;">${r.value === "Yes" ? "✔" : ""}</td>
+        <td style="border:1px solid #1e293b; padding:3px; text-align:center; font-weight:bold; width:7%;">${r.value === "No" ? "✔" : ""}</td>
+        <td style="border:1px solid #1e293b; padding:3px; text-align:center; font-weight:bold; width:7%;">${r.value === "N/A" ? "✔" : ""}</td>
+      </tr>`).join("");
+
+    const ppeArr = (p.ppe_data && p.ppe_data.length)
+      ? p.ppe_data
+      : getFixed("ppe").map(t => ({ text: t, used: false, condition: "Good", note: "" }));
+
+    const ppeRows = ppeArr.map((r) => `
+      <tr style="page-break-inside:avoid;">
+        <td style="border:1px solid #1e293b; padding:3px 4px; text-align:right; width:46%;">
+          ${bilingualCell("", r.text)}
+        </td>
+        <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:12%; font-weight:bold;">${r.used ? "✔" : ""}</td>
+        <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:18%; font-size:9px;">${r.condition === "Bad" ? "Not Good" : "Good"}</td>
+        <td style="border:1px solid #1e293b; padding:3px; text-align:right; width:24%; font-size:9px;">${r.note || ""}</td>
+      </tr>`).join("");
+
+    const entryInst = (p.safety_instructions && p.safety_instructions.trim())
+      ? p.safety_instructions.split("\n").filter(x => x.trim())
+      : getFixed("entry_instructions");
+    const entryRows = entryInst.map((line, i) => `
+      <div style="margin-bottom:6px; page-break-inside:avoid;">
+        ${bilingualCell(i + 1, line)}
+      </div>`).join("");
+
+    const rowCount = Math.max(28, pw.length);
+    const makeWorkerRows = (isExit) => Array.from({ length: rowCount }).map((_, i) => {
+      const w = pw[i];
+      const sigUrl = w ? (isExit ? w.exit_signature_url : w.signature_url) : "";
+      return `
+        <tr style="height:19px; page-break-inside:avoid;">
+          <td style="border:1px solid #1e293b; padding:1px 3px; text-align:center; width:10%; font-size:8.5px;">${i + 1}</td>
+          <td style="border:1px solid #1e293b; padding:1px 4px; text-align:right; width:45%; font-size:8.5px;">${w ? w.worker_name : ""}</td>
+          <td style="border:1px solid #1e293b; padding:1px 3px; text-align:center; width:45%; vertical-align:middle;">
+            ${sigUrl ? `<img src="${sigUrl}" style="max-height:16px; max-width:100%;" />` : ""}
+          </td>
+        </tr>`;
+    }).join("");
+
+    const compRows = getFixed("completion_instructions").map((line, i) => `
+      <div style="margin-bottom:5px; page-break-inside:avoid;">
+        ${bilingualCell(i + 11, line)}
+      </div>`).join("");
+
+    const workTypes = p.work_types || [];
+    const wtRoof = workTypes.includes("ROOF WORK") ? "☑" : "☐";
+    const wtInterior = workTypes.includes("INTERIOR WORK") ? "☑" : "☐";
+    const wtUnder = workTypes.includes("UNDERFRAME WORK") ? "☑" : "☐";
+    const wtManual = workTypes.includes("MANUAL CLEANING") ? "☑" : "☐";
+
+    const ext = p.extension_data || {};
+
+    return `
+    <div id="reportDoc" dir="rtl" style="background:#ffffff; color:#0f172a; font-family:'Segoe UI',Tahoma,Arial,sans-serif; width:100%; box-sizing:border-box; padding:4px;">
+
+      <!-- ================= PAGE 1 ================= -->
+      <div style="page-break-after:always; padding-bottom:10px;">
+
+        <table style="width:100%; border-collapse:collapse; border-bottom:2px solid #0f172a; margin-bottom:6px;" dir="ltr">
+          <tr>
+            <td style="text-align:left; width:20%; vertical-align:middle;">
+              <img src="${LOGO_URL}" style="height:38px;" onerror="this.style.display='none'" />
+            </td>
+            <td style="text-align:center; width:60%; vertical-align:middle;">
+              <div style="font-size:15px; font-weight:bold; direction:ltr;">COLD WORK PERMIT FORM</div>
+              <div style="font-size:15px; font-weight:bold; direction:rtl;">تصريح عمل</div>
+            </td>
+            <td style="text-align:right; width:20%;"></td>
+          </tr>
+        </table>
+
+        <table dir="ltr" style="width:100%; border-collapse:collapse; margin-bottom:4px; font-size:10px; font-weight:bold; direction:ltr;">
+          <tr>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:28%;">Permit No: <u>${p.permit_no || ""}</u></td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:24%;">Date: <u>${p.work_date || ""}</u></td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:24%;">Train: <u>${p.train_no || ""}</u></td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:24%;">Track: <u>${p.track_no || ""}</u></td>
+          </tr>
+        </table>
+
+        <div style="border:1px solid #1e293b; padding:4px 6px; font-size:10px; margin-bottom:4px; text-align:right;">
+          <b>1) Description of Work / وصف العمل:</b> ${p.work_description || ""}
+        </div>
+
+        <table dir="ltr" style="width:100%; border-collapse:collapse; margin-bottom:6px; font-size:9.5px; font-weight:bold; direction:ltr;">
+          <tr>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:25%;">${wtRoof} ROOF WORK</td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:25%;">${wtInterior} INTERIOR WORK</td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:25%;">${wtUnder} UNDERFRAME WORK</td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:left; width:25%;">${wtManual} MANUAL CLEANING</td>
+          </tr>
+        </table>
+
+        <table style="width:100%; border-collapse:collapse; table-layout:fixed; margin-bottom:6px;">
+          <tr>
+            <td style="width:48%; vertical-align:top; padding-left:4px;">
+              <table style="width:100%; border-collapse:collapse;">
+                <tr style="background:#f1f5f9;">
+                  <th colspan="3" style="border:1px solid #1e293b; padding:3px; font-size:9.5px; text-align:center;">
+                    أسماء وإمضاءات الفنيين عند الفتح / Workers Entry Signatures
+                  </th>
+                </tr>
+                <tr style="background:#f1f5f9;">
+                  <th style="border:1px solid #1e293b; padding:2px; width:10%; font-size:9px;">No</th>
+                  <th style="border:1px solid #1e293b; padding:2px; width:45%; font-size:9px;">Name / الاسم</th>
+                  <th style="border:1px solid #1e293b; padding:2px; width:45%; font-size:9px;">Signature / التوقيع</th>
+                </tr>
+                ${makeWorkerRows(false)}
+              </table>
+            </td>
+            <td style="width:52%; vertical-align:top; padding-right:4px;">
+              <div style="border:1px solid #1e293b; padding:4px;">
+                <div style="font-weight:bold; font-size:9.5px; text-align:center; border-bottom:1px solid #1e293b; padding-bottom:2px; margin-bottom:4px;">
+                  تعليمات دخول والعمل للقطار/العربة (1-10) / Entry Train/Coach and Work Instruction
+                </div>
+                ${entryRows}
+              </div>
+            </td>
+          </tr>
+        </table>
+
+        <!-- 2) Duration of Permit (بدون أي عزل) -->
+        <table style="width:100%; border-collapse:collapse; margin-bottom:5px; font-size:9.5px;">
+          <tr style="background:#f1f5f9;">
+            <th colspan="6" style="border:1px solid #1e293b; padding:3px; text-align:center;">
+              2) Duration of Permit (Maximum 12 Hours) / مدة التصريح
+            </th>
+          </tr>
+          <tr>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:16%; font-weight:bold;">Effective from<br>اعتباراً من</td>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:17%;">Date / التاريخ<br><b>${p.duration_from_date || ""}</b></td>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:17%;">Time / الوقت<br><b>${p.duration_from_time || ""}</b></td>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:16%; font-weight:bold;">Expires at<br>ينتهي في</td>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:17%;">Date / التاريخ<br><b>${p.duration_to_date || ""}</b></td>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; width:17%;">Time / الوقت<br><b>${p.duration_to_time || ""}</b></td>
+          </tr>
+          <tr>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px; text-align:right; font-size:8.5px;">
+              إذا كان التصريح يحتاج تمديد، يرجى تحديد تاريخ ووقت الانتهاء / If Permit expiry needs Extension, mention end date and time
+            </td>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; font-size:9px;">Date / التاريخ<br><b>${ext.date || ""}</b></td>
+            <td style="border:1px solid #1e293b; padding:3px; text-align:center; font-size:9px;">Time / الوقت<br><b>${ext.time || ""}</b></td>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px; text-align:center; font-size:9px;">
+              Signature / التوقيع<br>${ext.signature_url ? `<img src="${ext.signature_url}" style="max-height:26px;" />` : ""}
+            </td>
+          </tr>
+        </table>
+
+        <!-- 3) Power Isolation (جدول منفصل مطابق للفورم) -->
+        <table style="width:100%; border-collapse:collapse; margin-bottom:5px; font-size:9.5px;">
+          <tr style="background:#f1f5f9;">
+            <th colspan="4" style="border:1px solid #1e293b; padding:3px; text-align:center;">
+              3) Power Isolation / عزل الطاقة (المسؤول: ${ROLE_NAMES[isoRespRole] || isoRespRole})
+            </th>
+          </tr>
+          <tr>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:center; width:17%; font-weight:bold;">
+              Electrical Isolation<br>عزل كهربائي<br><span style="font-size:12px;">${iso.elec ? "☑" : "☐"}</span>
+            </td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:center; width:17%; font-weight:bold;">
+              Mechanical Isolation<br>عزل ميكانيكي<br><span style="font-size:12px;">${iso.mech ? "☑" : "☐"}</span>
+            </td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:center; width:17%; font-weight:bold;">
+              Pneumatic Isolation<br>العزل الهوائي<br><span style="font-size:12px;">${iso.pneu ? "☑" : "☐"}</span>
+            </td>
+            <td style="border:1px solid #1e293b; padding:4px; text-align:center; width:49%; vertical-align:middle;">
+              <div style="font-weight:bold; font-size:9.5px; margin-bottom:2px;">Isolated By / معزولة بواسطة</div>
+              <div style="font-size:10px; font-weight:bold;">${isoSignName || ""}</div>
+              ${isoSignUrl ? `<img src="${isoSignUrl}" style="max-height:30px; margin-top:2px;" />` : ""}
+            </td>
+          </tr>
+          <tr>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px 5px; text-align:right; font-size:9px;">
+              <b>LOTO (1) Location / مكان القفل:</b> ${iso.loto1 || "-"}
+            </td>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px 5px; text-align:right; font-size:9px;">
+              <b>Isolated By / معزولة بواسطة:</b> ${iso.isolated_by || isoSignName || "-"}
+            </td>
+          </tr>
+          <tr>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px 5px; text-align:right; font-size:9px;">
+              <b>LOTO (2) Location / مكان القفل:</b> ${iso.loto2 || "-"}
+            </td>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px 5px; text-align:right; font-size:9px;">
+              <b>Isolated By / معزولة بواسطة:</b> ${iso.isolated_by || isoSignName || "-"}
+            </td>
+          </tr>
+          <tr>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px 5px; text-align:right; font-size:9px;">
+              <b>LOTO (3) Location / مكان القفل:</b> ${iso.loto3 || "-"}
+            </td>
+            <td colspan="2" style="border:1px solid #1e293b; padding:3px 5px; text-align:right; font-size:9px;">
+              <b>Isolated By / معزولة بواسطة:</b> ${iso.isolated_by || isoSignName || "-"}
+            </td>
+          </tr>
+        </table>
+
+        <!-- 4) Preparations and Precautions -->
+        <table style="width:100%; border-collapse:collapse; font-size:9px;">
+          <tr style="background:#f1f5f9;">
+            <th style="border:1px solid #1e293b; padding:3px; text-align:right; width:79%;">
+              4) Preparations and Precautions / الاستعدادات والاحتياطات
+            </th>
+            <th style="border:1px solid #1e293b; padding:3px; width:7%;">Yes</th>
+            <th style="border:1px solid #1e293b; padding:3px; width:7%;">No</th>
+            <th style="border:1px solid #1e293b; padding:3px; width:7%;">N/A</th>
+          </tr>
+          ${precRows}
+        </table>
+      </div>
+
+      <!-- ================= PAGE 2 ================= -->
+      <div>
+
+        <table style="width:100%; border-collapse:collapse; margin-bottom:6px; font-size:9px;">
+          <tr style="background:#f1f5f9;">
+            <th style="border:1px solid #1e293b; padding:3px; text-align:right; width:46%;">5) Mandatory PPE / مهمات الوقاية الشخصية</th>
+            <th style="border:1px solid #1e293b; padding:3px; width:12%;">Used</th>
+            <th style="border:1px solid #1e293b; padding:3px; width:18%;">Condition</th>
+            <th style="border:1px solid #1e293b; padding:3px; width:24%;">Notes</th>
+          </tr>
+          ${ppeRows}
+        </table>
+
+        <table style="width:100%; border-collapse:collapse; table-layout:fixed; margin-bottom:6px;">
+          <tr>
+            <td style="width:50%; vertical-align:top; padding-left:4px; border:1px solid #1e293b;">
+              <div style="font-weight:bold; text-align:center; font-size:9.5px; padding:3px; border-bottom:1px solid #1e293b; background:#f1f5f9;">
+                6) Issuing Authority / جهة الإصدار
+              </div>
+              <div style="padding:3px; border-bottom:1px solid #e2e8f0;">
+                ${bilingualPlain(getDecl("mechanical_engineer"))}
+              </div>
+              <table style="width:100%; border-collapse:collapse;">
+                ${authHead}
+                ${authSigRow("PM Eng", meI)}
+                ${authSigRow("CM Eng", elI)}
+                ${authSigRow("PM Sup", msI)}
+                ${authSigRow("CM Sup", esI)}
+              </table>
+            </td>
+            <td style="width:50%; vertical-align:top; padding-right:4px; border:1px solid #1e293b;">
+              <div style="font-weight:bold; text-align:center; font-size:9.5px; padding:3px; border-bottom:1px solid #1e293b; background:#f1f5f9;">
+                7) Approval Authority / جهة الموافقة
+              </div>
+              <div style="padding:3px; border-bottom:1px solid #e2e8f0;">
+                ${bilingualPlain(getDecl("safety_engineer"))}
+              </div>
+              <table style="width:100%; border-collapse:collapse;">
+                ${authHead}
+                ${authSigRow("Safety Eng", sfI)}
+              </table>
+            </td>
+          </tr>
+        </table>
+
+        <div style="border:1px solid #1e293b; margin-bottom:6px; page-break-inside:avoid;">
+          <div style="font-weight:bold; text-align:center; font-size:9.5px; padding:3px; border-bottom:1px solid #1e293b; background:#f1f5f9;">
+            8) Completion Declarations &amp; Signatures / إقرارات وإمضاءات الإنهاء (المشرفون والمهندسون)
+          </div>
+          <div style="padding:3px 5px; border-bottom:1px solid #e2e8f0; font-size:8.5px;">
+            <div dir="rtl" style="text-align:right; margin-bottom:2px;"><b>PM Sup / مشرف ميكانيكا:</b> أقر بأن فريق الميكانيكا أنهى العمل وغادر الموقع وتم رفع الأدوات وتأمين المكان.</div>
+            <div dir="rtl" style="text-align:right; margin-bottom:2px;"><b>CM Sup / مشرف كهرباء:</b> أقر بأن فريق الكهرباء أنهى العمل وغادر الموقع وتم رفع الأدوات وتأمين المكان.</div>
+            <div dir="rtl" style="text-align:right; margin-bottom:2px;"><b>PM Eng / مهندس ميكانيكا:</b> أقر بأن أعمال الميكانيكا قد اكتملت وفقاً للشروط الفنية وتم تأمين المعدات ورفع الأدوات.</div>
+            <div dir="rtl" style="text-align:right;"><b>CM Eng / مهندس كهرباء:</b> أقر بأن أعمال الكهرباء قد اكتملت وتم إعادة تأمين اللوحات والكابلات وتأمين مصادر الطاقة ورفع الأدوات.</div>
+          </div>
+          <table style="width:100%; border-collapse:collapse;">
+            ${authHead}
+            ${authSigRow("PM Sup", msC)}
+            ${authSigRow("CM Sup", esC)}
+            ${authSigRow("PM Eng", meC)}
+            ${authSigRow("CM Eng", elC)}
+          </table>
+        </div>
+
+        <div style="border:1px solid #1e293b; margin-bottom:6px; page-break-inside:avoid;">
+          <div style="font-weight:bold; text-align:center; font-size:9.5px; padding:3px; border-bottom:1px solid #1e293b; background:#f1f5f9;">
+            Completion Work Instruction (11-15) / تعليمات القفل والإنهاء
+          </div>
+          <div style="padding:4px 6px; border-bottom:1px solid #e2e8f0;">
+            ${compRows}
+          </div>
+          <div style="padding:3px 6px; border-bottom:1px solid #e2e8f0; font-size:9px; text-align:right;">
+            <b>إقرار الفنيين عند الإنهاء:</b> أقر كل فني بأنه أنهى العمل المكلف به، وقام بإزالة الأدوات والمهمات الشخصية وتأمين موقع العمل والمغادرة، ولا يعود للقطار/العربة بعد رفع التصريح.
+          </div>
+          <div style="font-weight:bold; text-align:center; font-size:9.5px; padding:3px; background:#f1f5f9; border-bottom:1px solid #1e293b;">
+            أسماء وإمضاءات الفنيين عند القفل والخروج / Workers Exit Signatures
+          </div>
+          <table style="width:100%; border-collapse:collapse;">
+            <tr style="background:#f1f5f9;">
+              <th style="border:1px solid #1e293b; padding:2px; width:10%; font-size:9px;">No</th>
+              <th style="border:1px solid #1e293b; padding:2px; width:45%; font-size:9px;">Name / الاسم</th>
+              <th style="border:1px solid #1e293b; padding:2px; width:45%; font-size:9px;">Signature / التوقيع</th>
+            </tr>
+            ${makeWorkerRows(true)}
+          </table>
+        </div>
+
+        <div style="border:1px solid #1e293b; page-break-inside:avoid;">
+          <div style="font-weight:bold; text-align:center; font-size:9.5px; padding:3px; border-bottom:1px solid #1e293b; background:#f1f5f9;">
+            9) Permit Audit / Worksite Check / مراجعة وفحص موقع العمل - Safety Eng
+          </div>
+          <div style="padding:4px 6px; border-bottom:1px solid #e2e8f0; font-size:9px; text-align:right;">
+            <b>إقرار إنهاء وفحص موقع العمل - مهندس السلامة:</b> أشهد بأنني قمت بفحص ومراجعة موقع العمل والتأكد من تنفيذ كافة التعليمات والاحتياطات وإزالة الأدوات والمعدات وتأمين الموقع بالكامل، وأوافق على إغلاق التصريح.
+          </div>
+          <table style="width:100%; border-collapse:collapse;">
+            ${authHead}
+            ${authSigRow("Safety Eng", sfC)}
+          </table>
+          ${pc[0] ? `<div style="padding:3px 6px; font-size:9px; text-align:right;"><b>ملاحظات الإغلاق:</b> ${pc[0].closure_instructions}</div>` : ""}
+        </div>
+
+      </div>
+    </div>`;
+  };
+
+  if (typeof currentUser !== "undefined" && currentUser) {
+    renderPermits();
+  }
+})();
+</script>
 </body>
 </html>
