@@ -1775,5 +1775,378 @@ window.addEventListener("DOMContentLoaded", () => {
 })();
 </script>
 <!-- نهاية التابة التعليمية -->
+<!-- بداية تحويل شاشة إصدار التصريح لصفحة كاملة مع حفظ المسودة التلقائي -->
+<style>
+  /* إصلاح مشكلة عدم القدرة على الصعود لأعلى النافذة */
+  .fixed.inset-0 {
+    align-items: flex-start !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    padding-top: 12px !important;
+    padding-bottom: 12px !important;
+  }
+  /* جعل شاشة إنشاء التصريح صفحة كاملة */
+  #createModal {
+    background: #f1f5f9 !important;
+    padding: 0 !important;
+    align-items: stretch !important;
+  }
+  #createModal > div {
+    max-width: 900px !important;
+    width: 100% !important;
+    margin: 0 auto !important;
+    border-radius: 0 !important;
+    min-height: 100vh !important;
+    box-shadow: 0 0 20px rgba(0,0,0,0.08) !important;
+    padding: 0 16px 32px 16px !important;
+    background: #ffffff !important;
+  }
+  .cwp-top-nav {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: #065f46;
+    color: white;
+    margin: 0 -16px 16px -16px;
+    padding: 10px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+  }
+  .cwp-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cwp-tab {
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+    border: none;
+  }
+  .cwp-tab-active { background: #ffffff; color: #065f46; }
+  .cwp-tab-inactive { background: rgba(255,255,255,0.2); color: #ffffff; }
+  .cwp-tab-inactive:hover { background: rgba(255,255,255,0.35); }
+</style>
+
+<script>
+(function () {
+  const waitForInit = setInterval(function () {
+    if (typeof window.showCreateModal === "function" && typeof window.submitNewPermit === "function") {
+      clearInterval(waitForInit);
+      enhanceCreatePermitPage();
+    }
+  }, 300);
+
+  function getCurrentUserId() {
+    try {
+      return currentUser && currentUser.id ? currentUser.id : "guest";
+    } catch (e) { return "guest"; }
+  }
+  function draftKey() { return "cwp_permit_draft_user_" + getCurrentUserId(); }
+
+  function val(id) {
+    const el = document.getElementById(id);
+    return el ? el.value : "";
+  }
+  function chk(id) {
+    const el = document.getElementById(id);
+    return el ? el.checked : false;
+  }
+  function setVal(id, v) {
+    const el = document.getElementById(id);
+    if (el && v !== undefined && v !== null) el.value = v;
+  }
+  function setChk(id, v) {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!v;
+  }
+
+  function collectDraft() {
+    const data = {
+      permitNo: val("cPermitNo"),
+      date: val("cDate"),
+      desc: val("cDesc"),
+      train: val("cTrain"),
+      track: val("cTrack"),
+      locDetails: val("cLocDetails"),
+      fromDate: val("cFromDate"),
+      fromTime: val("cFromTime"),
+      toDate: val("cToDate"),
+      toTime: val("cToTime"),
+      isoElec: chk("isoElec"),
+      isoMech: chk("isoMech"),
+      isoPneu: chk("isoPneu"),
+      loto1: val("loto1"),
+      loto2: val("loto2"),
+      loto3: val("loto3"),
+      isoBy: val("isoBy"),
+      mechEng: val("cMechEng"),
+      elecEng: val("cElecEng"),
+      mechSup: val("cMechSup"),
+      elecSup: val("cElecSup"),
+      entryInst: val("cEntryInst"),
+      internalNotes: val("cInternalNotes"),
+      workTypes: Array.from(document.querySelectorAll(".c-work-type:checked")).map(cb => cb.value),
+      precautions: {},
+      ppe: {}
+    };
+    document.querySelectorAll('#cPrecautions input[type="radio"]:checked').forEach(r => {
+      data.precautions[r.name] = r.value;
+    });
+    document.querySelectorAll("#cPPE .ppe-used").forEach(cb => {
+      data.ppe[cb.id] = cb.checked;
+    });
+    document.querySelectorAll('#cPPE select[id^="ppe_cond_"]').forEach(s => {
+      data.ppe[s.id] = s.value;
+    });
+    document.querySelectorAll('#cPPE input[id^="ppe_note_"]').forEach(i => {
+      data.ppe[i.id] = i.value;
+    });
+    return data;
+  }
+
+  function saveDraft() {
+    try {
+      const modal = document.getElementById("createModal");
+      if (!modal || modal.classList.contains("hidden")) return;
+      const data = collectDraft();
+      data._savedAt = new Date().toISOString();
+      localStorage.setItem(draftKey(), JSON.stringify(data));
+      updateDraftIndicator(true);
+    } catch (e) { console.error("Save draft error:", e); }
+  }
+
+  function restoreDraft() {
+    const raw = localStorage.getItem(draftKey());
+    if (!raw) return false;
+    try {
+      const d = JSON.parse(raw);
+      setVal("cPermitNo", d.permitNo);
+      setVal("cDate", d.date);
+      setVal("cDesc", d.desc);
+      setVal("cTrain", d.train);
+      setVal("cTrack", d.track);
+      setVal("cLocDetails", d.locDetails);
+      setVal("cFromDate", d.fromDate);
+      setVal("cFromTime", d.fromTime);
+      setVal("cToDate", d.toDate);
+      setVal("cToTime", d.toTime);
+      setChk("isoElec", d.isoElec);
+      setChk("isoMech", d.isoMech);
+      setChk("isoPneu", d.isoPneu);
+      setVal("loto1", d.loto1);
+      setVal("loto2", d.loto2);
+      setVal("loto3", d.loto3);
+      setVal("isoBy", d.isoBy);
+      if (d.mechEng) setVal("cMechEng", d.mechEng);
+      if (d.elecEng) setVal("cElecEng", d.elecEng);
+      if (d.mechSup) setVal("cMechSup", d.mechSup);
+      if (d.elecSup) setVal("cElecSup", d.elecSup);
+      setVal("cEntryInst", d.entryInst);
+      setVal("cInternalNotes", d.internalNotes);
+
+      document.querySelectorAll(".c-work-type").forEach(cb => {
+        cb.checked = (d.workTypes || []).includes(cb.value);
+      });
+
+      Object.keys(d.precautions || {}).forEach(name => {
+        const el = document.querySelector(`input[name="${name}"][value="${d.precautions[name]}"]`);
+        if (el) el.checked = true;
+      });
+
+      Object.keys(d.ppe || {}).forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el.type === "checkbox") el.checked = !!d.ppe[id];
+        else el.value = d.ppe[id];
+      });
+
+      return true;
+    } catch (e) {
+      console.error("Restore draft error:", e);
+      return false;
+    }
+  }
+
+  function clearDraft() {
+    try {
+      localStorage.removeItem(draftKey());
+      updateDraftIndicator(false);
+    } catch (e) {}
+  }
+
+  function hasDraft() {
+    return !!localStorage.getItem(draftKey());
+  }
+
+  function updateDraftIndicator(saved) {
+    const el = document.getElementById("cwpDraftStatus");
+    if (!el) return;
+    if (saved) {
+      el.innerHTML = "✅ تم حفظ المسودة تلقائياً";
+      el.className = "text-xs text-emerald-700 font-bold";
+    }
+  }
+
+  let draftSaveTimer = null;
+  function scheduleDraftSave() {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(saveDraft, 250);
+  }
+
+  function ensureTopNav() {
+    const modal = document.getElementById("createModal");
+    if (!modal) return;
+    const inner = modal.firstElementChild;
+    if (!inner) return;
+
+    if (!document.getElementById("cwpTopNav")) {
+      const nav = document.createElement("div");
+      nav.id = "cwpTopNav";
+      nav.className = "cwp-top-nav no-print";
+      nav.innerHTML = `
+        <div class="cwp-tabs">
+          <button type="button" class="cwp-tab cwp-tab-inactive" onclick="window.__cwpCloseCreate()">📋 التصاريح الرئيسية</button>
+          <button type="button" class="cwp-tab cwp-tab-active">📝 إصدار تصريح جديد</button>
+          <button type="button" class="cwp-tab cwp-tab-inactive" onclick="window.__cwpOpenTraining()">📚 الدليل التعليمي</button>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="cwpDraftStatus" class="text-xs text-white/90"></span>
+          <button type="button" onclick="window.__cwpCloseCreate()" class="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded text-xs font-bold">💾 خروج وحفظ المسودة</button>
+          <button type="button" onclick="submitNewPermit()" class="bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1.5 rounded text-xs font-bold">🚀 إصدار التصريح</button>
+        </div>
+      `;
+      inner.insertBefore(nav, inner.firstChild);
+    }
+
+    // شريط تنبيه لو تم استرجاع مسودة
+    if (hasDraft() && !document.getElementById("cwpDraftRestoreBar")) {
+      const bar = document.createElement("div");
+      bar.id = "cwpDraftRestoreBar";
+      bar.className = "bg-amber-50 border border-amber-300 rounded-lg p-2 mb-2 text-xs flex flex-wrap justify-between items-center gap-2";
+      bar.innerHTML = `
+        <span class="text-amber-900 font-bold">📌 تم استرجاع آخر مسودة كنت بتدخلها. تقدر تكمل عادي أو تبدأ من جديد.</span>
+        <button type="button" onclick="window.__cwpClearDraftAndRestart()" class="bg-red-100 text-red-700 px-2 py-1 rounded font-bold">🗑️ مسح المسودة والبدء من جديد</button>
+      `;
+      nav.insertAdjacentElement("afterend", bar);
+    }
+
+    // ربط الحفظ التلقائي بجميع الحقول
+    if (!inner.dataset.draftBound) {
+      inner.dataset.draftBound = "1";
+      inner.addEventListener("input", scheduleDraftSave);
+      inner.addEventListener("change", scheduleDraftSave);
+    }
+  }
+
+  function injectDraftResumeBannerOnMain() {
+    const list = document.getElementById("permitsList");
+    if (!list) return;
+    const existing = document.getElementById("cwpResumeBanner");
+    if (existing) existing.remove();
+    if (!hasDraft()) return;
+    if (!currentUser || (currentUser.role !== "safety_engineer" && currentUser.role !== "admin")) return;
+    const app = document.getElementById("appScreen");
+    if (!app || app.classList.contains("hidden")) return;
+
+    const banner = document.createElement("div");
+    banner.id = "cwpResumeBanner";
+    banner.className = "bg-amber-100 border-2 border-amber-400 p-3 rounded-xl flex flex-wrap justify-between items-center gap-2 no-print";
+    banner.innerHTML = `
+      <div class="text-xs text-amber-950 font-bold">⚠️ لديك مسودة تصريح محفوظة ولم يتم إصدارها بعد.</div>
+      <div class="flex gap-2">
+        <button type="button" onclick="window.showCreateModal()" class="bg-amber-600 text-white px-4 py-1.5 rounded-lg text-xs font-bold">▶️ متابعة إكمال المسودة</button>
+        <button type="button" onclick="window.__cwpClearDraftFromBanner()" class="bg-red-100 text-red-700 px-3 py-1.5 rounded-lg text-xs font-bold">🗑️ حذف المسودة</button>
+      </div>
+    `;
+    list.parentElement.insertBefore(banner, list);
+  }
+
+  function enhanceCreatePermitPage() {
+    const origShow = window.showCreateModal;
+    window.showCreateModal = function () {
+      origShow.apply(this, arguments);
+      ensureTopNav();
+      if (!window.__cwpSkipRestore) {
+        setTimeout(function () {
+          restoreDraft();
+          updateDraftIndicator(true);
+        }, 80);
+      }
+      window.__cwpSkipRestore = false;
+    };
+
+    const origClose = window.closeCreateModal;
+    window.closeCreateModal = function () {
+      saveDraft();
+      origClose.apply(this, arguments);
+      injectDraftResumeBannerOnMain();
+    };
+
+    window.__cwpCloseCreate = function () {
+      saveDraft();
+      if (typeof origClose === "function") origClose();
+      injectDraftResumeBannerOnMain();
+    };
+
+    window.__cwpClearDraftAndRestart = function () {
+      clearDraft();
+      const bar = document.getElementById("cwpDraftRestoreBar");
+      if (bar) bar.remove();
+      window.__cwpSkipRestore = true;
+      if (typeof origShow === "function") {
+        origShow();
+        ensureTopNav();
+      }
+    };
+
+    window.__cwpClearDraftFromBanner = function () {
+      if (!confirm("حذف المسودة المحفوظة والبدء من جديد؟")) return;
+      clearDraft();
+      const b = document.getElementById("cwpResumeBanner");
+      if (b) b.remove();
+    };
+
+    window.__cwpOpenTraining = function () {
+      saveDraft();
+      if (typeof origClose === "function") origClose();
+      if (typeof window.openTrainingModal === "function") {
+        window.openTrainingModal();
+      } else if (typeof window.openTrainingModal !== "function" && document.getElementById("btnOpenTrainingTab")) {
+        document.getElementById("btnOpenTrainingTab").click();
+      }
+    };
+
+    // تغليف submitNewPermit لمسح المسودة بعد النجاح فقط
+    const origSubmit = window.submitNewPermit;
+    window.submitNewPermit = async function () {
+      await origSubmit.apply(this, arguments);
+      setTimeout(function () {
+        const modal = document.getElementById("createModal");
+        if (modal && modal.classList.contains("hidden")) {
+          clearDraft();
+          const b = document.getElementById("cwpResumeBanner");
+          if (b) b.remove();
+        }
+      }, 800);
+    };
+
+    // مراقبة ظهور القائمة الرئيسية عشان نضيف تنبيه المسودة لو موجودة
+    setInterval(function () {
+      if (currentUser && (currentUser.role === "safety_engineer" || currentUser.role === "admin")) {
+        injectDraftResumeBannerOnMain();
+      }
+    }, 1500);
+
+    window.addEventListener("beforeunload", function () {
+      const modal = document.getElementById("createModal");
+      if (modal && !modal.classList.contains("hidden")) saveDraft();
+    });
+  }
+})();
+</script>
+<!-- نهاية تحويل شاشة إصدار التصريح لصفحة كاملة مع حفظ المسودة -->
 </body>
 </html>
