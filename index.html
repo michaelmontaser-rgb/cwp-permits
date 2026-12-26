@@ -85,6 +85,20 @@ let currentUser=JSON.parse(localStorage.getItem("cwp_user")||"null");
 let permits=[],workers=[],approvals=[],closures=[],profilesList=[],fixedList=[];
 let cropperImage=null,cropRect={x:.2,y:.2,w:.6,h:.6},pendingAction=null,currentPermitId=null,assignPid=null;
 
+// حالة المحاكي التعليمي
+let demoState={
+  rolePreview:"technician",
+  workTypes:["ROOF WORK"],
+  techs:[
+    {name:"أحمد محمد (ميكانيكا)", team:"mechanical", entered:false, exit:false},
+    {name:"كريم حسن (كهرباء)", team:"electrical", entered:false, exit:false},
+    {name:"محمود علي (ميكانيكا)", team:"mechanical", entered:false, exit:false}
+  ],
+  initSigned:{mechanical_engineer:false, electrical_engineer:false, mechanical_supervisor:false, electrical_supervisor:false, safety_engineer:false},
+  closeSigned:{mechanical_supervisor:false, electrical_supervisor:false, mechanical_engineer:false, electrical_engineer:false, safety_engineer:false},
+  finalClosed:false
+};
+
 function getFixed(cat){
 const rows=fixedList.filter(x=>x.category===cat).sort((a,b)=>(a.item_order||0)-(b.item_order||0));
 if(rows.length)return rows.map(x=>x.text_content);
@@ -99,7 +113,7 @@ function genPassword(){const c="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxy
 function genBarcode(){return "CWP-"+Math.floor(100000+Math.random()*900000);}
 function logAction(a,d){if(db)db.from("audit_log").insert([{user_name:currentUser?currentUser.full_name:"system",action:a,details:d}]).catch(()=>{});}
 
-/* ====== الدخول ====== */
+/* ====== الدخول والتنقل ====== */
 async function doLogin(){
 const err=document.getElementById("loginError");err.classList.add("hidden");
 try{
@@ -123,7 +137,29 @@ document.getElementById("btnCreatePermit").classList.toggle("hidden",!mgr);
 document.getElementById("btnManageUsers").classList.toggle("hidden",!mgr);
 document.getElementById("btnManageFixed").classList.toggle("hidden",!mgr);
 document.getElementById("btnManageExcel").classList.toggle("hidden",!mgr);
+document.getElementById("btnTrainingTab").classList.toggle("hidden",!mgr);
+document.getElementById("tabButtons").classList.toggle("hidden",!mgr);
+switchView("main");
 await refreshData();
+}
+
+function switchView(view){
+  const mainSec=document.getElementById("mainSection");
+  const trainSec=document.getElementById("trainingSection");
+  const tabMain=document.getElementById("tabMain");
+  const tabTrain=document.getElementById("tabTraining");
+  if(view==="training"){
+    mainSec.classList.add("hidden");
+    trainSec.classList.remove("hidden");
+    tabMain.className="px-3 py-1.5 rounded text-xs bg-slate-200 text-slate-700 font-bold";
+    tabTrain.className="px-3 py-1.5 rounded text-xs bg-emerald-600 text-white font-bold";
+    renderDemo();
+  }else{
+    trainSec.classList.add("hidden");
+    mainSec.classList.remove("hidden");
+    tabMain.className="px-3 py-1.5 rounded text-xs bg-emerald-600 text-white font-bold";
+    tabTrain.className="px-3 py-1.5 rounded text-xs bg-slate-200 text-slate-700 font-bold";
+  }
 }
 
 async function refreshData(){
@@ -155,7 +191,7 @@ if(d){rB.innerHTML=`<h3 class="font-bold text-blue-900 mb-1">إقرار ${ROLE_N
 }
 }
 
-/* ====== حساب حالة الخروج والقفل ====== */
+/* ====== القفل وحالة الخروج ====== */
 function getClosureState(p){
 const pw=workers.filter(w=>w.permit_id===p.id);
 const techsPending=pw.filter(w=>!w.exit_signature_url);
@@ -163,23 +199,18 @@ const techsDone=pw.filter(w=>w.exit_signature_url);
 const clApp=approvals.filter(a=>a.permit_id===p.id&&a.phase==="closure");
 const supsDone=clApp.filter(a=>a.role_required==="mechanical_supervisor"||a.role_required==="electrical_supervisor");
 const engsDone=clApp.filter(a=>a.role_required==="mechanical_engineer"||a.role_required==="electrical_engineer");
-const supRoles=["mechanical_supervisor","electrical_supervisor"];
-const engRoles=["mechanical_engineer","electrical_engineer"];
-const supsPending=supRoles.filter(r=>!supsDone.some(a=>a.role_required===r));
-const engsPending=engRoles.filter(r=>!engsDone.some(a=>a.role_required===r));
+const supsPending=["mechanical_supervisor","electrical_supervisor"].filter(r=>!supsDone.some(a=>a.role_required===r));
+const engsPending=["mechanical_engineer","electrical_engineer"].filter(r=>!engsDone.some(a=>a.role_required===r));
 const safetyClosed=closures.some(c=>c.permit_id===p.id);
 return {pw,techsPending,techsDone,supsDone,supsPending,engsDone,engsPending,safetyClosed};
 }
 
-/* ====== التصاريح الظاهرة ====== */
 function getVisiblePermits(){
 const r=currentUser.role,id=Number(currentUser.id);
 if(r==="admin"||r==="safety_engineer")return permits;
 if(r==="mechanical_engineer")return permits.filter(p=>Number(p.assigned_mech_eng_id)===id||["active","pending_closure","closed"].includes(p.status));
 if(r==="electrical_engineer")return permits.filter(p=>Number(p.assigned_elec_eng_id)===id||["active","pending_closure","closed"].includes(p.status));
-if(r==="mechanical_supervisor"||r==="electrical_supervisor"){
-return permits.filter(p=>p.status==="pending_supervisors"||["active","pending_closure","closed"].includes(p.status));
-}
+if(r==="mechanical_supervisor"||r==="electrical_supervisor")return permits.filter(p=>p.status==="pending_supervisors"||["active","pending_closure","closed"].includes(p.status));
 if(r==="technician")return permits.filter(p=>["active","pending_closure","closed"].includes(p.status)&&workers.some(w=>w.permit_id===p.id&&Number(w.worker_id)===id));
 return [];
 }
@@ -207,7 +238,6 @@ const pw=st.pw;
 const myTech=currentUser.role==="technician"?pw.find(w=>Number(w.worker_id)===Number(currentUser.id)):null;
 const isActivePhase=["active","pending_closure","closed"].includes(p.status);
 
-// حالة قفل الخروج للدور الحالي
 let closureLockMsg="", canSignExit=false;
 if(isActivePhase&&p.status!=="closed"){
 if(currentUser.role==="technician"){
@@ -325,10 +355,9 @@ await refreshData();
 });
 }
 
-/* ====== توقيع خروج الفني/المشرف/المهندس ====== */
+/* ====== توقيع الخروج ====== */
 async function signExit(pid){
 const p=permits.find(x=>x.id===pid);
-const st=getClosureState(p);
 if(currentUser.role==="technician"){
 const rules=getFixed("completion_instructions").map((x,i)=>`${i+11}. ${x}`).join("\n");
 if(!confirm("تعليمات إنهاء العمل:\n\n"+rules+"\n\nهل تأكدت من إنهاء العمل وتأمين الموقع وإمضاء الخروج؟"))return;
@@ -354,7 +383,7 @@ await refreshData();alert("تم إمضاء الخروج بنجاح");
 }
 }
 
-/* ====== توقيع السلامة/الأدمن بالنيابة أو الإغلاق النهائي ====== */
+/* ====== توقيع بالنيابة / إغلاق السلامة ====== */
 function openProxySign(pid){
 const box=document.getElementById("proxyBox");
 box.innerHTML=`
@@ -373,7 +402,7 @@ box.innerHTML=`
 </div>
 <div class="flex gap-2 mt-2">
 <button type="button" onclick="doProxySign(${pid})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-xs font-bold">قص الإمضاء وإمضاء بالنيابة</button>
-<button type="button" onclick="doFinalClose(${pid})" class="bg-emerald-700 text-white px-3 py-1.5 rounded text-xs font-bold">إقرار فحص الموقع والإغلاق النهائي (Safety Audit)</button>
+<button type="button" onclick="doFinalClose(${pid})" class="bg-emerald-700 text-white px-3 py-1.5 rounded text-xs font-bold">إقرار فحص الموقع والإغلاق النهائي</button>
 </div>`;
 const roleSel=document.getElementById("proxyRole"),perSel=document.getElementById("proxyPerson");
 const fillP=()=>{
@@ -385,7 +414,6 @@ roleSel.onchange=fillP;fillP();
 document.getElementById("proxyModal").classList.remove("hidden");document.getElementById("proxyModal").classList.add("flex");
 }
 function closeProxyModal(){document.getElementById("proxyModal").classList.add("hidden");document.getElementById("proxyModal").classList.remove("flex");}
-
 async function doProxySign(pid){
 const role=document.getElementById("proxyRole").value;
 const person=document.getElementById("proxyPerson").selectedOptions[0];
@@ -399,11 +427,10 @@ await db.from("permit_workers").update({exit_signature_url:url,exit_signed_at:ne
 }else{
 await db.from("permit_approvals").insert([{permit_id:pid,step_order:2,role_required:role,approver_id:currentUser.id,approver_name:personName+" (بنيابة "+currentUser.full_name+")",decision:"approved",comments:"توقيع بالنيابة",signature_url:url,signed_at:new Date().toISOString(),phase:"closure",is_proxy:true}]);
 }
-await refreshData();closeProxyModal();alert("تم التوقيع بالنيابة بنجاح");
+await refreshData();closeProxyModal();alert("تم التوقيع بالنيابة");
 }catch(e){alert(e.message);}
 });
 }
-
 async function doFinalClose(pid){
 const decl=getDecl("safety_engineer");
 if(!confirm("إقرار فحص الموقع ومراجعة التصريح:\n\n"+decl+"\n\nهل تؤكد إغلاق التصريح نهائياً؟"))return;
@@ -412,7 +439,7 @@ startCrop(async(blob)=>{
 try{
 const url=await uploadSig(blob);
 await db.from("permit_closures").insert([{permit_id:pid,closure_instructions:inst,decision:"approved",approver_id:currentUser.id,approver_name:currentUser.full_name,signature_url:url,signed_at:new Date().toISOString()}]);
-await db.from("permit_approvals").insert([{permit_id:pid,step_order:3,role_required:"safety_engineer",approver_id:currentUser.id,approver_name:currentUser.full_name,decision:"approved",comments:"Safety Audit / إغلاق نهائي",signature_url:url,signed_at:new Date().toISOString(),phase:"closure"}]);
+await db.from("permit_approvals").insert([{permit_id:pid,step_order:3,role_required:"safety_engineer",approver_id:currentUser.id,approver_name:currentUser.full_name,decision:"approved",comments:"Safety Audit",signature_url:url,signed_at:new Date().toISOString(),phase:"closure"}]);
 await db.from("permits").update({status:"closed",closure_safety_instructions:inst,exit_signature_url:url,exit_signed_by:currentUser.id,exit_signed_at:new Date().toISOString()}).eq("id",pid);
 await refreshData();closeProxyModal();alert("تم إغلاق التصريح نهائياً");
 }catch(e){alert(e.message);}
@@ -446,7 +473,6 @@ await db.from("permit_workers").delete().eq("permit_id",assignPid);
 for(const cb of cbs)await db.from("permit_workers").insert([{permit_id:assignPid,worker_id:Number(cb.value),worker_name:cb.dataset.name,team:cb.dataset.team,safety_conditions_accepted:true}]);
 closeAssignModal();await refreshData();
 }
-
 async function deletePermit(pid){
 if(!confirm("حذف التصريح نهائياً بكل بياناته؟"))return;
 await db.from("permit_workers").delete().eq("permit_id",pid);
@@ -456,7 +482,7 @@ await db.from("permits").delete().eq("id",pid);
 await refreshData();
 }
 
-/* ====== قص الإمضاء ورفعها ====== */
+/* ====== قص الإمضاء ====== */
 function startCrop(cb){
 pendingAction=cb;
 const inp=document.createElement("input");inp.type="file";inp.accept="image/*";
@@ -492,7 +518,7 @@ if(error)throw error;
 return db.storage.from("signatures").getPublicUrl(name).data.publicUrl;
 }
 
-/* ====== التقرير الرسمي ====== */
+/* ====== التقرير ====== */
 function buildReport(pid){
 const p=permits.find(x=>x.id===pid);
 const st=getClosureState(p);
@@ -552,13 +578,173 @@ ${pc[0]?`<div class="text-[10px] mt-1"><b>إغلاق:</b> ${pc[0].closure_instru
 <table class="form-table mt-2"><thead><tr><th>No</th><th>Name (Tech Exit)</th><th>Exit Signature</th></tr></thead><tbody>${wRows}</tbody></table>
 </div></div>`;
 }
-
 function openPrintView(pid){currentPermitId=pid;document.getElementById("printContent").innerHTML=buildReport(pid);document.getElementById("printModal").classList.remove("hidden");document.getElementById("printModal").classList.add("flex");}
 function closePrintModal(){document.getElementById("printModal").classList.add("hidden");document.getElementById("printModal").classList.remove("flex");}
 function downloadPDF(){const el=document.getElementById("reportDoc");if(el)html2pdf().set({margin:0.3,filename:`permit_${currentPermitId}.pdf`,html2canvas:{scale:3,useCORS:true},jsPDF:{unit:"in",format:"a4",orientation:"portrait"}}).from(el).save();}
 function downloadWord(){const el=document.getElementById("reportDoc");if(!el)return;const html=`<html dir="rtl"><head><meta charset="utf-8"><style>.form-table{width:100%;border-collapse:collapse;font-size:11px}.form-table td,.form-table th{border:1px solid #000;padding:3px}</style></head><body>${el.outerHTML}</body></html>`;const b=new Blob(["\ufeff",html],{type:"application/msword"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`permit_${currentPermitId}.doc`;a.click();}
 
-/* ====== المستخدمين والإكسيل ====== */
+/* ====== التابة التعليمية والمحاكي ====== */
+function setDemoRole(role){demoState.rolePreview=role;renderDemo();}
+function toggleDemoWorkType(cb){
+  if(cb.checked){if(!demoState.workTypes.includes(cb.value))demoState.workTypes.push(cb.value);}
+  else{demoState.workTypes=demoState.workTypes.filter(x=>x!==cb.value);}
+  renderDemo();
+}
+function demoSignInit(role){demoState.initSigned[role]=true;renderDemo();}
+function demoTechEntry(idx){demoState.techs[idx].entered=true;renderDemo();}
+function demoTechExit(idx){demoState.techs[idx].entered=true;demoState.techs[idx].exit=true;renderDemo();}
+function demoSignClose(role){
+  const techPending=demoState.techs.filter(t=>!t.exit).length;
+  const supPending=!demoState.closeSigned.mechanical_supervisor||!demoState.closeSigned.electrical_supervisor;
+  if((role==="mechanical_supervisor"||role==="electrical_supervisor")&&techPending>0){alert("مقفول: باقي فنيين لم يمضوا خروج!");return;}
+  if((role==="mechanical_engineer"||role==="electrical_engineer")&&(techPending>0||supPending)){alert("مقفول: لازم الفنيين وبعدهم المشرفين يمضوا الأول!");return;}
+  demoState.closeSigned[role]=true;renderDemo();
+}
+function demoFinalClose(){demoState.closeSigned.safety_engineer=true;demoState.finalClosed=true;renderDemo();}
+function resetDemo(){
+  demoState={
+    rolePreview:"technician", workTypes:["ROOF WORK"],
+    techs:[
+      {name:"أحمد محمد (ميكانيكا)", team:"mechanical", entered:false, exit:false},
+      {name:"كريم حسن (كهرباء)", team:"electrical", entered:false, exit:false},
+      {name:"محمود علي (ميكانيكا)", team:"mechanical", entered:false, exit:false}
+    ],
+    initSigned:{mechanical_engineer:false, electrical_engineer:false, mechanical_supervisor:false, electrical_supervisor:false, safety_engineer:false},
+    closeSigned:{mechanical_supervisor:false, electrical_supervisor:false, mechanical_engineer:false, electrical_engineer:false, safety_engineer:false},
+    finalClosed:false
+  };
+  renderDemo();
+}
+
+function renderDemo(){
+  const container=document.getElementById("demoContainer");if(!container)return;
+
+  const techPending=demoState.techs.filter(t=>!t.exit);
+  const supPending=["mechanical_supervisor","electrical_supervisor"].filter(r=>!demoState.closeSigned[r]);
+  const engPending=["mechanical_engineer","electrical_engineer"].filter(r=>!demoState.closeSigned[r]);
+
+  const rolePreviewContent = () => {
+    const r=demoState.rolePreview;
+    if(r==="technician"){
+      return `<div class="bg-amber-50 border-r-4 border-amber-500 p-3 rounded text-xs">
+        <b class="text-amber-900">شاشة الفني تشوف إيه؟</b>
+        <p class="mt-1">يشوف فقط التصاريح النشطة المكلف بها هو شخصياً + تعليمات فريقه (1-10) + لا يرى إقرارات المهندسين أو المشرفين.</p>
+        <ul class="mt-2 list-disc pr-4 space-y-1">${getFixed("entry_instructions").map((x,i)=>`<li>${i+1}. ${x}</li>`).join("")}</ul>
+      </div>`;
+    }
+    if(r==="safety_engineer"){
+      return `<div class="bg-blue-50 border-r-4 border-blue-600 p-3 rounded text-xs">
+        <b class="text-blue-900">شاشة مهندس السلامة (Safety Eng) تشوف إيه؟</b>
+        <p class="mt-1">ينشئ التصريح، يحدد المهندسين والمشرفين والفنيين، يعتمد نهائياً، ويقفل التصريح، وعنده صلاحية التوقيع بالنيابة في حالات الطوارئ/الشرح.</p>
+        <p class="mt-2 italic">${getDecl("safety_engineer")}</p>
+      </div>`;
+    }
+    return `<div class="bg-blue-50 border-r-4 border-blue-600 p-3 rounded text-xs">
+      <b class="text-blue-900">شاشة ${ROLE_NAMES[r]} تشوف إيه؟</b>
+      <p class="mt-2 italic">${getDecl(r)}</p>
+    </div>`;
+  };
+
+  container.innerHTML=`
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <!-- المحاكي -->
+    <div class="bg-white p-4 rounded-xl shadow space-y-3 text-xs">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-base text-emerald-700">1) محاكي الدورة والقفل (تفاعلي للشرح)</h3>
+        <button type="button" onclick="resetDemo()" class="bg-slate-200 px-3 py-1 rounded font-bold">إعادة ضبط المحاكي</button>
+      </div>
+
+      <div class="border p-2 rounded space-y-1">
+        <b>نوع العمل في المحاكي:</b>
+        <div class="flex flex-wrap gap-3">
+          <label><input type="checkbox" value="ROOF WORK" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("ROOF WORK")?"checked":""}> ROOF WORK</label>
+          <label><input type="checkbox" value="INTERIOR WORK" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("INTERIOR WORK")?"checked":""}> INTERIOR WORK</label>
+          <label><input type="checkbox" value="UNDERFRAME WORK" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("UNDERFRAME WORK")?"checked":""}> UNDERFRAME WORK</label>
+          <label><input type="checkbox" value="MANUAL CLEANING" onchange="toggleDemoWorkType(this)" ${demoState.workTypes.includes("MANUAL CLEANING")?"checked":""}> MANUAL CLEANING</label>
+        </div>
+      </div>
+
+      <div class="border p-2 rounded space-y-2">
+        <b>أ) مرحلة الإصدار والموافقة الابتدائية:</b>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="demoSignInit('safety_engineer')" class="${demoState.initSigned.safety_engineer?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">Safety Eng إصدار ${demoState.initSigned.safety_engineer?"✔":""}</button>
+          <button type="button" onclick="demoSignInit('mechanical_engineer')" class="${demoState.initSigned.mechanical_engineer?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">PM Eng ${demoState.initSigned.mechanical_engineer?"✔":""}</button>
+          <button type="button" onclick="demoSignInit('electrical_engineer')" class="${demoState.initSigned.electrical_engineer?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">CM Eng ${demoState.initSigned.electrical_engineer?"✔":""}</button>
+          <button type="button" onclick="demoSignInit('mechanical_supervisor')" class="${demoState.initSigned.mechanical_supervisor?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">PM Sup ${demoState.initSigned.mechanical_supervisor?"✔":""}</button>
+          <button type="button" onclick="demoSignInit('electrical_supervisor')" class="${demoState.initSigned.electrical_supervisor?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">CM Sup ${demoState.initSigned.electrical_supervisor?"✔":""}</button>
+          <button type="button" onclick="demoSignInit('safety_engineer')" class="${demoState.initSigned.safety_engineer?'bg-green-600':'bg-blue-600'} text-white px-2 py-1 rounded">اعتماد نهائي Safety ${demoState.initSigned.safety_engineer?"✔":""}</button>
+        </div>
+      </div>
+
+      <div class="border p-2 rounded space-y-2">
+        <b>ب) الفنيون في المحاكي (دخول ثم خروج):</b>
+        ${demoState.techs.map((t,i)=>`
+          <div class="flex justify-between items-center border-b pb-1">
+            <span>${t.name}</span>
+            <div class="flex gap-1">
+              <button type="button" onclick="demoTechEntry(${i})" class="${t.entered?'bg-green-600':'bg-amber-600'} text-white px-2 py-0.5 rounded">${t.entered?"دخل ✔":"إمضاء دخول"}</button>
+              <button type="button" onclick="demoTechExit(${i})" class="${t.exit?'bg-green-600':'bg-slate-600'} text-white px-2 py-0.5 rounded">${t.exit?"خروج ✔":"إمضاء خروج"}</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+
+      <div class="border p-2 rounded space-y-2">
+        <b>ج) مرحلة الخروج والقفل (المشرفون ثم المهندسون):</b>
+        <div class="text-red-700 font-bold">
+          ${techPending.length?`مقفول على المشرفين والمهندسين: باقي ${techPending.length} فني لم يمضِ خروج.`:"الفنيون كملوا خروج ✔ — الآن يُفتح للمشرفين."}
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="demoSignClose('mechanical_supervisor')" class="${demoState.closeSigned.mechanical_supervisor?'bg-green-600':(techPending.length?'bg-slate-300 text-slate-500':'bg-purple-600 text-white')} px-2 py-1 rounded">PM Sup خروج</button>
+          <button type="button" onclick="demoSignClose('electrical_supervisor')" class="${demoState.closeSigned.electrical_supervisor?'bg-green-600':(techPending.length?'bg-slate-300 text-slate-500':'bg-purple-600 text-white')} px-2 py-1 rounded">CM Sup خروج</button>
+          <button type="button" onclick="demoSignClose('mechanical_engineer')" class="${demoState.closeSigned.mechanical_engineer?'bg-green-600':(techPending.length||supPending.length?'bg-slate-300 text-slate-500':'bg-indigo-600 text-white')} px-2 py-1 rounded">PM Eng خروج</button>
+          <button type="button" onclick="demoSignClose('electrical_engineer')" class="${demoState.closeSigned.electrical_engineer?'bg-green-600':(techPending.length||supPending.length?'bg-slate-300 text-slate-500':'bg-indigo-600 text-white')} px-2 py-1 rounded">CM Eng خروج</button>
+        </div>
+        <div class="text-xs text-slate-600">
+          ${techPending.length>0?"سبب القفل: الفنيون لم يكملوا الخروج.":supPending.length>0?"الفنيون خلصوا. مقفول على المهندسين لحد ما المشرفين يمضوا.":"المشرفون خلصوا. مفتوح الآن للمهندسين."}
+        </div>
+        <button type="button" onclick="demoFinalClose()" class="${demoState.finalClosed?'bg-green-700':'bg-emerald-700'} text-white px-3 py-1.5 rounded font-bold">إقرار فحص الموقع والإغلاق النهائي (Safety)</button>
+        ${demoState.finalClosed?`<div class="text-green-700 font-bold">تم إغلاق التصريح نهائياً في المحاكي ✔</div>`:""}
+      </div>
+    </div>
+
+    <!-- معاينة الأدوار والشرح -->
+    <div class="space-y-4 text-xs">
+      <div class="bg-white p-4 rounded-xl shadow space-y-2">
+        <h3 class="font-bold text-base text-indigo-700">2) محاكاة شاشة كل دور (للشرح)</h3>
+        <select onchange="setDemoRole(this.value)" class="w-full border rounded p-2 bg-white font-bold">
+          <option value="technician" ${demoState.rolePreview==="technician"?"selected":""}>فني (Technician)</option>
+          <option value="mechanical_engineer" ${demoState.rolePreview==="mechanical_engineer"?"selected":""}>مهندس الميكانيكا (PM Eng)</option>
+          <option value="electrical_engineer" ${demoState.rolePreview==="electrical_engineer"?"selected":""}>مهندس الكهرباء (CM Eng)</option>
+          <option value="mechanical_supervisor" ${demoState.rolePreview==="mechanical_supervisor"?"selected":""}>مشرف الميكانيكا (PM Sup)</option>
+          <option value="electrical_supervisor" ${demoState.rolePreview==="electrical_supervisor"?"selected":""}>مشرف الكهرباء (CM Sup)</option>
+          <option value="safety_engineer" ${demoState.rolePreview==="safety_engineer"?"selected":""}>مهندس السلامة (Safety Eng)</option>
+        </select>
+        ${rolePreviewContent()}
+      </div>
+
+      <div class="bg-white p-4 rounded-xl shadow space-y-2">
+        <h3 class="font-bold text-base text-amber-700">3) ملخص الصلاحيات والقفل</h3>
+        <ul class="space-y-1.5 list-disc pr-4">
+          <li><b>ممنوع الإمضاء بالنيابة:</b> كل شخص يمضي بحسابه فقط، والاسم والوقت ياخدهم النظام تلقائي.</li>
+          <li><b>المهندسون والمشرفون:</b> لا يستطيعون تعديل ما كتبه مهندس السلامة.</li>
+          <li><b>مرحلة الخروج:</b> الفنيون يمضوا خروج أولاً، ثم يُفتح للمشرفين، ثم يُفتح للمهندسين.</li>
+          <li><b>الأدمن ومهندس السلامة:</b> عندهم صلاحية التوقيع بالنيابة لشرح أو إنهاء أي حالة، والإغلاق النهائي.</li>
+          <li><b>الملاحظات الداخلية:</b> تظهر لمهندس السلامة والأدمن فقط ولا تظهر في PDF أو Word.</li>
+        </ul>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl shadow space-y-2">
+        <h3 class="font-bold text-base text-slate-700">4) تعليمات إنهاء العمل للفنيين (11-15)</h3>
+        <ol class="list-decimal pr-4 space-y-1">
+          ${getFixed("completion_instructions").map(x=>`<li>${x}</li>`).join("")}
+        </ol>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ====== المستخدمين والإكسيل والإدارة ====== */
 function openUsersModal(){renderUsersTable();document.getElementById("usersModal").classList.remove("hidden");document.getElementById("usersModal").classList.add("flex");}
 function closeUsersModal(){document.getElementById("usersModal").classList.add("hidden");document.getElementById("usersModal").classList.remove("flex");}
 async function saveUser(){
@@ -583,7 +769,6 @@ function closeQR(){document.getElementById("qrModal").classList.add("hidden");do
 function exportExcel(){const rows=profilesList.map(u=>({"الاسم بالعربي":u.full_name_ar||u.full_name,"الاسم بالإنجليزي":u.full_name_en||"","اسم المستخدم":u.username,"كلمة المرور":u.password||"","الدور":u.role,"الفريق":u.team,"المكان":u.work_area||"","الباركود":u.barcode_id||""}));const ws=XLSX.utils.json_to_sheet(rows),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Users");XLSX.writeFile(wb,"cwp_users.xlsx");}
 function importExcel(e){const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=async(ev)=>{const wb=XLSX.read(ev.target.result,{type:"array"}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);for(const r of rows){const full_name_ar=r["الاسم بالعربي"]||"",full_name_en=r["الاسم بالإنجليزي"]||"",username=r["اسم المستخدم"]||("u"+Date.now().toString().slice(-5)),password=r["كلمة المرور"]||genPassword(),role=r["الدور"]||"technician",team=r["الفريق"]||"mechanical",work_area=r["المكان"]||"interior",barcode_id=r["الباركود"]||genBarcode();await db.from("profiles").upsert([{full_name:full_name_ar||full_name_en,full_name_ar,full_name_en,username,password,role,team,work_area,barcode_id,generated_password:password,is_active:true}],{onConflict:"username"});}await refreshData();renderUsersTable();alert("تم الاستيراد");};rd.readAsArrayBuffer(f);}
 
-/* ====== النصوص الثابتة ====== */
 function openFixedModal(){renderFixedTable();document.getElementById("fixedModal").classList.remove("hidden");document.getElementById("fixedModal").classList.add("flex");}
 function closeFixedModal(){document.getElementById("fixedModal").classList.add("hidden");document.getElementById("fixedModal").classList.remove("flex");}
 async function addFixed(){const cat=document.getElementById("fCat").value,key=document.getElementById("fKey").value,txt=document.getElementById("fTxt").value.trim();if(!txt){alert("اكتب النص");return;}await db.from("fixed_instructions").insert([{category:cat,target_key:key,item_order:fixedList.length+1,text_content:txt}]);document.getElementById("fTxt").value="";await refreshData();renderFixedTable();}
@@ -595,7 +780,7 @@ if(urlParams.get("user"))document.getElementById("loginUsername").value=urlParam
 if(currentUser)initApp().catch(()=>logout());
 </script>
 
-<!-- واجهات المودالات -->
+<!-- شاشة الدخول -->
 <div id="loginScreen" class="min-h-screen flex items-center justify-center p-4">
 <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-md">
 <div class="text-center mb-4"><img src="logo.png" class="h-12 mx-auto" onerror="this.style.display='none'"></div>
@@ -608,6 +793,7 @@ if(currentUser)initApp().catch(()=>logout());
 <p id="loginError" class="text-red-600 text-sm text-center hidden bg-red-50 border border-red-200 rounded p-2"></p>
 </div></div></div>
 
+<!-- شاشة التطبيق -->
 <div id="appScreen" class="hidden">
 <header class="bg-emerald-700 text-white p-3 shadow no-print">
 <div class="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-2">
@@ -619,15 +805,34 @@ if(currentUser)initApp().catch(()=>logout());
 <button type="button" onclick="exportExcel()" id="btnManageExcel" class="bg-teal-600 px-3 py-1.5 rounded hidden">تنزيل Excel</button>
 <button type="button" onclick="logout()" class="bg-red-600 px-3 py-1.5 rounded">خروج</button>
 </div></div></header>
+
 <main class="max-w-6xl mx-auto p-4 space-y-3">
+<!-- أزرار التبديل بين الرئيسية والتعليمي (تظهر للسيفتي والأدمن فقط) -->
+<div id="tabButtons" class="hidden flex flex-wrap gap-2 bg-white p-2 rounded-xl shadow no-print">
+  <button type="button" id="tabMain" onclick="switchView('main')" class="px-3 py-1.5 rounded text-xs bg-emerald-600 text-white font-bold">الرئيسية (التصاريح)</button>
+  <button type="button" id="tabTraining" onclick="switchView('training')" class="px-3 py-1.5 rounded text-xs bg-slate-200 text-slate-700 font-bold">الدليل التعليمي والشرح التفاعلي (Demo)</button>
+</div>
+
+<!-- القسم الرئيسي -->
+<section id="mainSection" class="space-y-3">
 <div id="techAlertBanner" class="hidden bg-red-50 border-r-4 border-red-600 p-3 rounded-xl text-sm"></div>
 <div id="roleBanner" class="hidden bg-blue-50 border-r-4 border-blue-600 p-3 rounded-xl"></div>
 <div id="teamBanner" class="hidden bg-amber-50 border-r-4 border-amber-500 p-3 rounded-xl"></div>
 <button type="button" onclick="showCreateModal()" id="btnCreatePermit" class="bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold hidden">إنشاء تصريح جديد</button>
 <div id="permitsList" class="space-y-3"></div>
+</section>
+
+<!-- القسم التعليمي (سيفتي وأدمن فقط) -->
+<section id="trainingSection" class="hidden space-y-4">
+  <div class="bg-emerald-800 text-white p-4 rounded-xl shadow">
+    <h2 class="font-bold text-lg">الدليل التعليمي التفاعلي والشرح (خاص بمهندس السلامة والمدير)</h2>
+    <p class="text-xs text-emerald-100 mt-1">استخدم هذا القسم لشرح دورة العمل، الأدوار، والقفل للفريق خطوة بخطوة على الشاشة.</p>
+  </div>
+  <div id="demoContainer"></div>
+</section>
 </main></div>
 
-<!-- مودالات: إنشاء، تعيين، نيابة، مستخدمين، نصوص، قص، تقرير، QR -->
+<!-- المودالات -->
 <div id="createModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 overflow-y-auto">
 <div class="bg-white rounded-xl p-5 w-full max-w-2xl space-y-2 my-6 text-xs">
 <h2 class="text-lg font-bold text-emerald-700">إنشاء تصريح عمل بارد</h2>
