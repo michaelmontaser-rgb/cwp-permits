@@ -8397,5 +8397,370 @@ ${p.safety_instructions || ""}</div>
   }
 })();
 </script>
+<!-- لوحة التحكم في تنسيق التقرير: حجم الخطوط والهوامش وتطبيقها على المعاينة و PDF و Word -->
+<script>
+(function () {
+
+  // ===== 1) القيم الافتراضية للتنسيق =====
+  const STYLE_KEY = "cwp_report_style_v3";
+  const DEFAULT_STYLE = {
+    baseFont: 7.4,
+    tableFont: 7.0,
+    tinyFont: 6.7,
+    instFont: 9.2,
+    titleFont: 7.8,
+    lineHeight: 1.22,
+    marginMm: 4,
+    pdfScale: 2
+  };
+
+  let cwpStyle = Object.assign({}, DEFAULT_STYLE);
+
+  function loadStyleLocal() {
+    try {
+      const raw = localStorage.getItem(STYLE_KEY);
+      if (raw) {
+        const obj = JSON.parse(raw);
+        cwpStyle = Object.assign({}, DEFAULT_STYLE, obj);
+      }
+    } catch (e) {}
+  }
+
+  async function loadStyleFromDB() {
+    try {
+      if (typeof db === "undefined" || !db) return;
+      const { data, error } = await db
+        .from("fixed_instructions")
+        .select("*")
+        .eq("category", "report_style")
+        .eq("target_key", "default")
+        .maybeSingle();
+      if (error || !data || !data.text_content) return;
+      const obj = JSON.parse(data.text_content);
+      cwpStyle = Object.assign({}, DEFAULT_STYLE, obj);
+      localStorage.setItem(STYLE_KEY, JSON.stringify(cwpStyle));
+      applyStyleToAllReports();
+    } catch (e) {}
+  }
+
+  let persistTimer = null;
+  function persistStyle(immediate) {
+    clearTimeout(persistTimer);
+    const doSave = async () => {
+      try {
+        localStorage.setItem(STYLE_KEY, JSON.stringify(cwpStyle));
+        if (typeof db !== "undefined" && db) {
+          const json = JSON.stringify(cwpStyle);
+          const { data } = await db
+            .from("fixed_instructions")
+            .select("id")
+            .eq("category", "report_style")
+            .eq("target_key", "default")
+            .maybeSingle();
+          if (data && data.id) {
+            await db.from("fixed_instructions").update({ text_content: json }).eq("id", data.id);
+          } else {
+            await db.from("fixed_instructions").insert([{
+              category: "report_style",
+              target_key: "default",
+              item_order: 0,
+              text_content: json
+            }]);
+          }
+        }
+      } catch (e) {}
+    };
+    if (immediate) doSave();
+    else persistTimer = setTimeout(doSave, 600);
+  }
+
+  // ===== 2) ستايل المتغيرات (يسمح بتغيير كل المقاسات من مكان واحد) =====
+  const varStyle = document.createElement("style");
+  varStyle.textContent = `
+    #reportDoc.cwp-a4 {
+      font-size: var(--cwp-base-font, 7.4px) !important;
+      line-height: var(--cwp-line-height, 1.22) !important;
+    }
+    #reportDoc.cwp-a4 table {
+      font-size: var(--cwp-table-font, 7px) !important;
+    }
+    #reportDoc.cwp-a4 td, #reportDoc.cwp-a4 th {
+      font-size: inherit !important;
+    }
+    #reportDoc.cwp-a4 .tiny,
+    #reportDoc.cwp-a4 .tiny * {
+      font-size: var(--cwp-tiny-font, 6.7px) !important;
+    }
+    #reportDoc.cwp-a4 .inst-text,
+    #reportDoc.cwp-a4 .inst-text * {
+      font-size: var(--cwp-inst-font, 9.2px) !important;
+      line-height: var(--cwp-line-height, 1.22) !important;
+    }
+    #reportDoc.cwp-a4 .sec-title {
+      font-size: var(--cwp-title-font, 7.8px) !important;
+    }
+    #reportDoc.cwp-a4 .th {
+      font-size: var(--cwp-table-font, 7px) !important;
+    }
+  `;
+  document.head.appendChild(varStyle);
+
+  function applyStyleToEl(el) {
+    if (!el) return;
+    el.style.setProperty("--cwp-base-font", cwpStyle.baseFont + "px");
+    el.style.setProperty("--cwp-table-font", cwpStyle.tableFont + "px");
+    el.style.setProperty("--cwp-tiny-font", cwpStyle.tinyFont + "px");
+    el.style.setProperty("--cwp-inst-font", cwpStyle.instFont + "px");
+    el.style.setProperty("--cwp-title-font", cwpStyle.titleFont + "px");
+    el.style.setProperty("--cwp-line-height", String(cwpStyle.lineHeight));
+  }
+  function applyStyleToAllReports() {
+    document.querySelectorAll("#reportDoc").forEach(applyStyleToEl);
+  }
+
+  // ===== 3) إزالة أي font-size inline من تقرير التقرير عشان المتغيرات تتحكم فيه =====
+  const origBuildReport = window.buildReport;
+  window.buildReport = function (pid) {
+    let html = "";
+    if (typeof origBuildReport === "function") {
+      html = origBuildReport.apply(this, arguments) || "";
+    }
+    // شيل أي font-size: Xpx; inline
+    html = html.replace(/font-size\s*:\s*[\d.]+\s*px\s*;?/gi, "");
+    return html;
+  };
+
+  // ===== 4) زر ولوحة التنسيق جوه شاشة المعاينة =====
+  function isStyleManager() {
+    return typeof currentUser !== "undefined" && currentUser &&
+      (currentUser.role === "safety_engineer" || currentUser.role === "admin");
+  }
+
+  function ensureStyleButton() {
+    if (!isStyleManager()) return;
+    const header = document.querySelector("#printModal .no-print");
+    if (!header) return;
+    if (document.getElementById("btnReportStyle")) return;
+    const btn = document.createElement("button");
+    btn.id = "btnReportStyle";
+    btn.type = "button";
+    btn.textContent = "⚙️ تنسيق التقرير";
+    btn.className = "bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded text-xs font-bold";
+    btn.onclick = openStylePanel;
+    header.appendChild(btn);
+  }
+
+  // غلاف لفتح المعاينة: نضمن تطبيق التنسيق وإضافة الزر
+  const origOpenPrint = window.openPrintView;
+  window.openPrintView = function () {
+    if (typeof origOpenPrint === "function") origOpenPrint.apply(this, arguments);
+    applyStyleToAllReports();
+    ensureStyleButton();
+  };
+
+  // ===== 5) لوحة التنسيق =====
+  function ensureStylePanel() {
+    if (document.getElementById("stylePanelModal")) return;
+    const modal = document.createElement("div");
+    modal.id = "stylePanelModal";
+    modal.className = "fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-[9999] overflow-y-auto";
+    modal.innerHTML = `
+      <div class="bg-white rounded-xl p-5 w-full max-w-md space-y-3 my-6 text-xs">
+        <div class="flex justify-between items-center">
+          <h3 class="font-bold text-base text-amber-700">⚙️ تنسيق التقرير (المعاينة + PDF + Word)</h3>
+          <button type="button" onclick="closeStylePanel()" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button>
+        </div>
+
+        ${[
+          ["baseFont", "حجم الخط الأساسي", 5, 12, 0.2],
+          ["tableFont", "حجم خط الجداول (PPE/فنيين)", 5, 11, 0.2],
+          ["tinyFont", "حجم خط الإقرارات والنصوص الصغيرة", 5, 10, 0.2],
+          ["instFont", "حجم خط التعليمات (1-10 / 11-15)", 7, 14, 0.2],
+          ["titleFont", "حجم خط العناوين والأقسام", 6, 11, 0.2],
+          ["lineHeight", "تباعد السطور", 1.0, 1.6, 0.02],
+          ["marginMm", "هوامش الصفحة (مم)", 2, 10, 0.5],
+          ["pdfScale", "دقة تصدير PDF (Scale)", 1, 3, 0.25]
+        ].map(([key, label, min, max, step]) => `
+          <div class="space-y-1">
+            <div class="flex justify-between">
+              <label class="font-bold">${label}</label>
+              <span id="lbl_${key}" class="font-mono text-emerald-700">${cwpStyle[key]}</span>
+            </div>
+            <input type="range" id="rng_${key}" min="${min}" max="${max}" step="${step}" value="${cwpStyle[key]}"
+              class="w-full" oninput="updateStyleField('${key}', this.value)" />
+          </div>
+        `).join("")}
+
+        <div class="flex flex-wrap gap-2 pt-2">
+          <button type="button" onclick="resetStyleDefaults()" class="bg-slate-200 px-3 py-1.5 rounded font-bold">استرجاع الافتراضي</button>
+          <button type="button" onclick="saveStyleNow()" class="bg-emerald-600 text-white px-4 py-1.5 rounded font-bold">💾 حفظ التنسيق</button>
+        </div>
+        <p class="text-[10px] text-slate-500">أي تعديل بيتطبق فورًا على المعاينة وبيتحفظ تلقائيًا بعد ثانية، وهيتنزل بيه PDF و Word.</p>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  window.openStylePanel = function () {
+    ensureStylePanel();
+    // تحديث القيم على العناصر
+    Object.keys(DEFAULT_STYLE).forEach(k => {
+      const rng = document.getElementById("rng_" + k);
+      const lbl = document.getElementById("lbl_" + k);
+      if (rng) rng.value = cwpStyle[k];
+      if (lbl) lbl.textContent = cwpStyle[k];
+    });
+    const m = document.getElementById("stylePanelModal");
+    m.classList.remove("hidden");
+    m.classList.add("flex");
+  };
+
+  window.closeStylePanel = function () {
+    const m = document.getElementById("stylePanelModal");
+    if (m) { m.classList.add("hidden"); m.classList.remove("flex"); }
+  };
+
+  window.updateStyleField = function (key, value) {
+    const num = parseFloat(value);
+    if (isNaN(num)) return;
+    cwpStyle[key] = num;
+    const lbl = document.getElementById("lbl_" + key);
+    if (lbl) lbl.textContent = num;
+    applyStyleToAllReports();
+    persistStyle(false);
+  };
+
+  window.saveStyleNow = function () {
+    persistStyle(true);
+    alert("تم حفظ تنسيق التقرير. سيتم تطبيقه على المعاينة و PDF و Word.");
+  };
+
+  window.resetStyleDefaults = function () {
+    cwpStyle = Object.assign({}, DEFAULT_STYLE);
+    Object.keys(DEFAULT_STYLE).forEach(k => {
+      const rng = document.getElementById("rng_" + k);
+      const lbl = document.getElementById("lbl_" + k);
+      if (rng) rng.value = cwpStyle[k];
+      if (lbl) lbl.textContent = cwpStyle[k];
+    });
+    applyStyleToAllReports();
+    persistStyle(true);
+  };
+
+  // ===== 6) تصدير PDF بنفس التنسيق =====
+  window.downloadPDF = function () {
+    applyStyleToAllReports();
+    if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician") {
+      alert("غير مسموح للفنيين بتصدير PDF");
+      return;
+    }
+    const el = document.getElementById("reportDoc");
+    if (!el) return;
+
+    const clone = el.cloneNode(true);
+    clone.style.width = "198mm";
+    clone.style.padding = "0";
+    applyStyleToEl(clone);
+
+    const wrapper = document.createElement("div");
+    wrapper.style.position = "fixed";
+    wrapper.style.left = "-9999px";
+    wrapper.style.top = "0";
+    wrapper.style.background = "#fff";
+    wrapper.appendChild(clone);
+    document.body.appendChild(wrapper);
+
+    html2pdf().set({
+      margin: [cwpStyle.marginMm, cwpStyle.marginMm, cwpStyle.marginMm, cwpStyle.marginMm],
+      filename: `permit_${typeof currentPermitId !== "undefined" && currentPermitId ? currentPermitId : "report"}.pdf`,
+      image: { type: "jpeg", quality: 0.98 },
+      html2canvas: {
+        scale: cwpStyle.pdfScale,
+        useCORS: true,
+        logging: false,
+        scrollY: 0,
+        windowWidth: 900,
+        onclone: (clonedDoc) => {
+          clonedDoc.querySelectorAll(".rtl").forEach(x => {
+            x.setAttribute("dir", "rtl");
+            x.style.direction = "rtl";
+            x.style.textAlign = "right";
+          });
+          clonedDoc.querySelectorAll(".ltr").forEach(x => {
+            x.setAttribute("dir", "ltr");
+            x.style.direction = "ltr";
+            x.style.textAlign = "left";
+          });
+        }
+      },
+      jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"], after: ".cwp-page" }
+    }).from(clone).save().then(() => {
+      try { document.body.removeChild(wrapper); } catch (e) {}
+    }).catch(() => {
+      try { document.body.removeChild(wrapper); } catch (e) {}
+    });
+  };
+
+  // ===== 7) تصدير Word بنفس التنسيق =====
+  window.downloadWord = function () {
+    applyStyleToAllReports();
+    if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician") {
+      alert("غير مسموح للفنيين بتصدير Word");
+      return;
+    }
+    const el = document.getElementById("reportDoc");
+    if (!el) return;
+
+    const clone = el.cloneNode(true);
+    clone.style.setProperty("--cwp-base-font", cwpStyle.baseFont + "px");
+    clone.style.setProperty("--cwp-table-font", cwpStyle.tableFont + "px");
+    clone.style.setProperty("--cwp-tiny-font", cwpStyle.tinyFont + "px");
+    clone.style.setProperty("--cwp-inst-font", cwpStyle.instFont + "px");
+    clone.style.setProperty("--cwp-title-font", cwpStyle.titleFont + "px");
+
+    // شيل أي font-size inline من النسخة
+    clone.querySelectorAll("*").forEach(n => {
+      if (n.style && n.style.fontSize) n.style.fontSize = "";
+    });
+
+    const pt = px => (px * 0.75).toFixed(2) + "pt";
+    const wordCss = `
+      @page WordSection1 { size: 595.3pt 841.9pt; margin: ${cwpStyle.marginMm * 2.83465}pt; mso-page-orientation: portrait; }
+      div.WordSection1 { page: WordSection1; }
+      body { font-family: Arial, 'Segoe UI', Tahoma, sans-serif; direction: rtl; font-size: ${pt(cwpStyle.baseFont)}; line-height: ${cwpStyle.lineHeight}; margin:0; }
+      table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: ${pt(cwpStyle.tableFont)}; }
+      td, th { border: 1px solid #0f172a; padding: 1px 2px; vertical-align: middle; font-family: Arial, sans-serif; }
+      .th, .sec-title { background: #eef2f7; font-weight: bold; text-align: center; }
+      .sec-title { font-size: ${pt(cwpStyle.titleFont)}; }
+      .th { font-size: ${pt(cwpStyle.tableFont)}; }
+      .tiny { font-size: ${pt(cwpStyle.tinyFont)}; line-height: ${cwpStyle.lineHeight}; }
+      .inst-text { font-size: ${pt(cwpStyle.instFont)}; line-height: ${cwpStyle.lineHeight}; }
+      .inst-block { margin-bottom: 3pt; }
+      .ltr { direction: ltr; text-align: left; }
+      .rtl { direction: rtl; text-align: right; }
+      .center { text-align: center; }
+      .cwp-page { page-break-after: always; }
+      .cwp-page:last-child { page-break-after: auto; }
+      img { max-height: 18px; }
+    `;
+
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" dir="rtl">
+      <head><meta charset="utf-8"><style>${wordCss}</style></head>
+      <body><div class="WordSection1">${clone.outerHTML}</div></body></html>`;
+
+    const blob = new Blob(["\ufeff", html], { type: "application/msword" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `permit_${typeof currentPermitId !== "undefined" && currentPermitId ? currentPermitId : "report"}.doc`;
+    a.click();
+  };
+
+  // ===== 8) التشغيل عند التحميل =====
+  loadStyleLocal();
+  setTimeout(loadStyleFromDB, 1500);
+  applyStyleToAllReports();
+})();
+</script>
 </body>
 </html>
