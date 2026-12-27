@@ -1127,14 +1127,6 @@ async function delUser(id){
   await logAction("DELETE_USER", u ? `${u.full_name_ar||u.full_name} (${u.username})` : String(id));
   await refreshData(); renderUsersTable();
 }
-  if(String(id)===String(currentUser.id)){ alert("لا يمكن حذف حسابك"); return; }
-  const u = profilesList.find(x => String(x.id) === String(id));
-  if(!confirm(`هل أنت متأكد من حذف ${u ? (u.full_name_ar||u.full_name) : "هذا المستخدم"}؟`)) return;
-  const { error } = await db.from("profiles").delete().eq("id",id);
-  if(error){ alert("تعذر الحذف: " + error.message); return; }
-  await logAction("DELETE_USER", u ? `${u.full_name_ar||u.full_name} (${u.username})` : String(id));
-  await refreshData(); renderUsersTable();
-}
 function getExportPermissions(){
   try { return JSON.parse(localStorage.getItem("cwp_export_perms") || "{}"); } catch(e){ return {}; }
 }
