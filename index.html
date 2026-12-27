@@ -1118,6 +1118,18 @@ async function delUser(id){
   if(String(id)===String(currentUser.id)){ alert("لا يمكن حذف حسابك"); return; }
   const u = profilesList.find(x => String(x.id) === String(id));
   if(!confirm(`هل أنت متأكد من حذف ${u ? (u.full_name_ar||u.full_name) : "هذا المستخدم"}؟`)) return;
+  await db.from("permit_approvals").update({ approver_id: null }).eq("approver_id", id);
+  await db.from("permit_workers").update({ worker_id: null }).eq("worker_id", id);
+  await db.from("permit_closures").update({ approver_id: null }).eq("approver_id", id);
+  await db.from("permits").update({ created_by: null }).eq("created_by", id);
+  const { error } = await db.from("profiles").delete().eq("id",id);
+  if(error){ alert("تعذر الحذف: " + error.message); return; }
+  await logAction("DELETE_USER", u ? `${u.full_name_ar||u.full_name} (${u.username})` : String(id));
+  await refreshData(); renderUsersTable();
+}
+  if(String(id)===String(currentUser.id)){ alert("لا يمكن حذف حسابك"); return; }
+  const u = profilesList.find(x => String(x.id) === String(id));
+  if(!confirm(`هل أنت متأكد من حذف ${u ? (u.full_name_ar||u.full_name) : "هذا المستخدم"}؟`)) return;
   const { error } = await db.from("profiles").delete().eq("id",id);
   if(error){ alert("تعذر الحذف: " + error.message); return; }
   await logAction("DELETE_USER", u ? `${u.full_name_ar||u.full_name} (${u.username})` : String(id));
