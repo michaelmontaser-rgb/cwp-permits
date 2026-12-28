@@ -1359,5 +1359,133 @@ document.addEventListener("DOMContentLoaded",()=>{
  c.addEventListener("touchend",()=>drag=false);
 });
 </script>
+<!-- حذف الموظف من شيت الموظفين مع الحفاظ على اسمه وإمضاءه في التصاريح + إغلاق سهل لشاشة تحديد الفنيين -->
+<script>
+(function () {
+
+  // ===== 1) إظهار / إخفاء أي مودال بشكل مضمون =====
+  window.safeShow = function (id, show = true) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (show) {
+      el.classList.remove("hidden");
+      el.style.display = "flex";
+    } else {
+      el.classList.add("hidden");
+      el.style.display = "none";
+    }
+  };
+
+  // ===== 2) إغلاق شاشة تحديد الفنيين (زر ✖ + إلغاء + خلفية + Esc) =====
+  window.closeAssignModal = function () {
+    window.safeShow("assignModal", false);
+  };
+
+  const origOpenAssignTech = window.openAssignTech;
+  window.openAssignTech = function (pid) {
+    if (typeof origOpenAssignTech === "function") origOpenAssignTech(pid);
+    setTimeout(function () {
+      const modal = document.getElementById("assignModal");
+      if (!modal) return;
+      const box = modal.firstElementChild;
+      if (box && !document.getElementById("btnAssignCloseX")) {
+        const oldTitle = box.querySelector("h3");
+        if (oldTitle) oldTitle.remove();
+        const header = document.createElement("div");
+        header.className = "flex justify-between items-center mb-2";
+        header.innerHTML = `
+          <h3 class="font-bold text-lg text-sky-700">تحديد الفنيين المكلفين</h3>
+          <button type="button" id="btnAssignCloseX" onclick="closeAssignModal()" class="bg-red-100 text-red-700 px-3 py-1 rounded font-bold text-sm">✖ إغلاق</button>
+        `;
+        box.insertBefore(header, box.firstChild);
+      }
+    }, 50);
+  };
+
+  // إغلاق أي مودال بالضغط على الخلفية
+  document.addEventListener("click", function (e) {
+    if (!e.target) return;
+    const ids = ["assignModal","proxyModal","usersModal","fixedModal","cropModal","printModal","qrModal","stylePanelModal","createModal"];
+    ids.forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el && e.target === el) {
+        if (id === "assignModal") window.closeAssignModal();
+        else if (id === "createModal" && typeof closeCreateModal === "function") closeCreateModal(false);
+        else window.safeShow(id, false);
+      }
+    });
+  });
+
+  // إغلاق أي مودال بزر Esc
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    ["assignModal","proxyModal","usersModal","fixedModal","cropModal","printModal","qrModal","stylePanelModal"].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains("hidden") && el.style.display !== "none") {
+        if (id === "assignModal") window.closeAssignModal();
+        else window.safeShow(id, false);
+      }
+    });
+  });
+
+  // ===== 3) حذف الموظف/الفني من شيت الموظفين مع الحفاظ على بياناته في التصاريح =====
+  window.delUser = async function (id) {
+    const numId = Number(id);
+    if (!confirm("تأكيد حذف هذا المستخدم من شيت الموظفين؟\n(سيتم الاحتفاظ باسمه وإمضاءاته في التصاريح القديمة)")) return;
+
+    try {
+      // فصل ارتباط الفني عن التصاريح بدون مسح صف الفني (الاسم والتوقيع يفضلوا في التقرير)
+      await db.from("permit_workers").update({ worker_id: null }).eq("worker_id", numId);
+
+      // فصل ارتباط المعتمد/الموقّع مع الاحتفاظ بالاسم والتوقيع والوقت
+      await db.from("permit_approvals").update({ approver_id: null }).eq("approver_id", numId);
+      await db.from("permit_closures").update({ approver_id: null }).eq("approver_id", numId);
+
+      // فصل ارتباط التصريحات بالحساب مع بقاء التصريح نفسه
+      await db.from("permits").update({ created_by: null }).eq("created_by", numId);
+      await db.from("permits").update({ exit_signed_by: null }).eq("exit_signed_by", numId);
+      await db.from("permits").update({ assigned_mech_eng_id: null }).eq("assigned_mech_eng_id", numId);
+      await db.from("permits").update({ assigned_elec_eng_id: null }).eq("assigned_elec_eng_id", numId);
+      await db.from("permits").update({ assigned_mech_sup_id: null }).eq("assigned_mech_sup_id", numId);
+      await db.from("permits").update({ assigned_elec_sup_id: null }).eq("assigned_elec_sup_id", numId);
+
+      // مسح الحساب من شيت الموظفين (profiles)
+      const { error } = await db.from("profiles").delete().eq("id", numId);
+      if (error) throw error;
+
+      alert("تم حذف المستخدم من شيت الموظفين، وبياناته محفوظة في التصاريح القديمة.");
+      if (typeof refreshData === "function") await refreshData();
+      if (typeof renderUsersTable === "function") renderUsersTable();
+    } catch (e) {
+      alert("خطأ أثناء الحذف: " + e.message);
+    }
+  };
+
+  // ===== 4) تحسين شكل زر الحذف في جدول المستخدمين =====
+  const origRenderUsersTable = window.renderUsersTable;
+  window.renderUsersTable = function () {
+    if (typeof origRenderUsersTable === "function") origRenderUsersTable();
+    const box = document.getElementById("usersTable");
+    if (!box) return;
+    box.querySelectorAll("button").forEach(function (btn) {
+      const t = btn.textContent || "";
+      if (t.includes("حذف")) {
+        btn.className = "bg-red-600 hover:bg-red-700 text-white px-2 py-1 rounded text-xs font-bold";
+        btn.textContent = "🗑️ حذف";
+      }
+    });
+  };
+
+  // ===== 5) زرار الخروج يقفل أي مودال مفتوح =====
+  const origLogout = window.logout;
+  window.logout = function () {
+    ["assignModal","proxyModal","usersModal","fixedModal","cropModal","printModal","qrModal","stylePanelModal","createModal"].forEach(function (id) {
+      window.safeShow(id, false);
+    });
+    if (typeof origLogout === "function") return origLogout();
+  };
+
+})();
+</script>
 </body>
 </html>
