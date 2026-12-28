@@ -1541,5 +1541,296 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
 })();
 </script>
+<!-- السماح للفني بمعاينة التصريح للقراءة فقط مع منع الطباعة والتصدير والسكرين -->
+<script>
+(function () {
+
+  // ===== 1) ستايل إضافي للمعاينة + العلامة المائية + منع الطباعة =====
+  const style = document.createElement("style");
+  style.textContent = `
+    #printContent { position: relative; }
+    .tech-watermark-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 50;
+      overflow: hidden;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.14;
+    }
+    .tech-watermark-layer span {
+      font-size: 15px;
+      font-weight: bold;
+      color: #b91c1c;
+      transform: rotate(-28deg);
+      white-space: nowrap;
+      margin: 36px;
+      font-family: Arial, sans-serif;
+      user-select: none;
+    }
+    #printModal.tech-readonly-preview .no-print button:not(.tech-close-btn) {
+      display: none !important;
+    }
+    #techShield {
+      position: fixed;
+      inset: 0;
+      z-index: 999999;
+      background: #7f1d1d;
+      color: #fff;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 22px;
+      font-weight: bold;
+      padding: 30px;
+      font-family: Arial, sans-serif;
+    }
+    @media print {
+      @page { size: A4 portrait; margin: 4mm; }
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+      body.tech-protected * { display: none !important; }
+      body.tech-protected::after {
+        content: "غير مسموح للفنيين بطباعة أو تصدير أو تصوير التصريح";
+        display: block !important;
+        font-size: 24px;
+        font-weight: bold;
+        text-align: center;
+        padding-top: 120px;
+        color: #b91c1c;
+      }
+    }
+  `;
+  document.head.appendChild(style);
+
+  if (!document.getElementById("techShield")) {
+    const sh = document.createElement("div");
+    sh.id = "techShield";
+    sh.innerHTML = "⛔ غير مسموح للفنيين بطباعة أو تصدير أو تصوير التصريح";
+    document.body.appendChild(sh);
+  }
+
+  function isTech() {
+    return typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician";
+  }
+
+  function showShield(ms) {
+    if (!isTech()) return;
+    const sh = document.getElementById("techShield");
+    if (!sh) return;
+    sh.style.display = "flex";
+    clearTimeout(window.__techShieldTimer);
+    window.__techShieldTimer = setTimeout(() => { sh.style.display = "none"; }, ms || 2500);
+  }
+
+  // ===== 2) دوال التصدير الأصلية (نحتفظ بيها للمهندسين والسلامة) =====
+  const origDownloadPDF = window.downloadPDF;
+  const origDownloadWord = window.downloadWord;
+  const origOpenStylePanel = window.openStylePanel;
+  const origWindowPrint = window.print;
+  const origRenderPermits = window.renderPermits;
+
+  window.downloadPDF = function () {
+    if (isTech()) {
+      showShield(3000);
+      alert("غير مسموح للفنيين بتحميل PDF");
+      return;
+    }
+    if (typeof origDownloadPDF === "function") return origDownloadPDF.apply(this, arguments);
+  };
+
+  window.downloadWord = function () {
+    if (isTech()) {
+      showShield(3000);
+      alert("غير مسموح للفنيين بتحميل Word");
+      return;
+    }
+    if (typeof origDownloadWord === "function") return origDownloadWord.apply(this, arguments);
+  };
+
+  window.openStylePanel = function () {
+    if (isTech()) {
+      showShield(2500);
+      alert("غير مسموح للفنيين بتعديل تنسيق التقرير");
+      return;
+    }
+    if (typeof origOpenStylePanel === "function") return origOpenStylePanel.apply(this, arguments);
+  };
+
+  window.print = function () {
+    if (isTech()) {
+      showShield(3000);
+      return;
+    }
+    return origWindowPrint.apply(window, arguments);
+  };
+
+  // ===== 3) فتح المعاينة: للفني قراءة فقط، وللمهندسين والسلامة عادي =====
+  window.openPrintView = function (pid) {
+    if (typeof currentUser === "undefined" || !currentUser) return;
+
+    const modal = document.getElementById("printModal");
+    const content = document.getElementById("printContent");
+    if (!modal || !content) return;
+
+    // توليد التقرير
+    if (typeof buildReport === "function") {
+      content.innerHTML = buildReport(pid);
+    }
+    if (typeof currentPermitId !== "undefined") {
+      currentPermitId = pid;
+    }
+    if (typeof applyStyleToAllReports === "function") applyStyleToAllReports();
+
+    if (isTech()) {
+      modal.classList.add("tech-readonly-preview");
+      document.body.classList.add("tech-protected");
+
+      // شارة قراءة فقط + إخفاء كل الأزرار ما عدا الإغلاق
+      const header = modal.querySelector(".no-print");
+      if (header) {
+        let badge = header.querySelector(".tech-readonly-badge");
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "tech-readonly-badge bg-amber-100 text-amber-900 border border-amber-400 px-2 py-1 rounded text-xs font-bold";
+          badge.textContent = "👁️ معاينة للقراءة فقط — غير مسموح بالطباعة أو التصدير أو التصوير";
+          header.insertBefore(badge, header.firstChild);
+        }
+        header.querySelectorAll("button").forEach(btn => {
+          const txt = (btn.textContent || "").trim();
+          if (txt.includes("إغلاق")) {
+            btn.classList.add("tech-close-btn");
+            btn.style.display = "inline-block";
+          } else {
+            btn.style.display = "none";
+          }
+        });
+      }
+
+      // علامة مائية باسم الفني
+      const oldWm = content.querySelector(".tech-watermark-layer");
+      if (oldWm) oldWm.remove();
+      const wm = document.createElement("div");
+      wm.className = "tech-watermark-layer";
+      const name = currentUser.full_name_ar || currentUser.full_name || currentUser.username || "";
+      let spans = "";
+      for (let i = 0; i < 18; i++) {
+        spans += `<span>معاينة فقط - ${name}</span>`;
+      }
+      wm.innerHTML = spans;
+      content.appendChild(wm);
+
+    } else {
+      modal.classList.remove("tech-readonly-preview");
+      const badge = modal.querySelector(".tech-readonly-badge");
+      if (badge) badge.remove();
+      const wm = content.querySelector(".tech-watermark-layer");
+      if (wm) wm.remove();
+      const header = modal.querySelector(".no-print");
+      if (header) header.querySelectorAll("button").forEach(btn => btn.style.display = "inline-block");
+    }
+
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    modal.style.display = "flex";
+  };
+
+  // ===== 4) إضافة زر المعاينة للفني في كروت التصاريح =====
+  window.renderPermits = function () {
+    if (typeof origRenderPermits === "function") origRenderPermits.apply(this, arguments);
+    if (!isTech()) return;
+
+    const box = document.getElementById("permitsList");
+    if (!box) return;
+
+    // في حالة الفني: نخفي أي زر تصدير/طباعة/تعديل/حذف، ونضيف زر معاينة قراءة فقط
+    box.querySelectorAll("button").forEach(btn => {
+      const t = (btn.textContent || "");
+      if (t.includes("PDF") || t.includes("Word") || t.includes("تصدير") || t.includes("طباعة") || t.includes("حذف") || t.includes("تعديل التصريح") || t.includes("توقيع بالنيابة")) {
+        btn.remove();
+      }
+    });
+
+    const list = (typeof getVisiblePermits === "function") ? getVisiblePermits() : [];
+    const cards = Array.from(box.children);
+    cards.forEach(card => {
+      const p = list.find(x => card.textContent && card.textContent.includes(x.permit_no));
+      if (!p) return;
+      if (card.querySelector(".tech-preview-btn")) return;
+
+      const btnDiv = card.querySelector(".flex.flex-wrap.gap-2.pt-2");
+      if (btnDiv) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tech-preview-btn bg-slate-700 hover:bg-slate-800 text-white px-3 py-1.5 rounded text-sm font-bold";
+        btn.textContent = "👁️ معاينة التصريح (قراءة فقط)";
+        btn.onclick = () => window.openPrintView(p.id);
+        btnDiv.prepend(btn);
+      }
+    });
+  };
+
+  // ===== 5) تفعيل حماية الفني من الطباعة والتصوير والنسخ =====
+  function activateTechProtection() {
+    if (!isTech()) {
+      document.body.classList.remove("tech-protected");
+      const sh = document.getElementById("techShield");
+      if (sh) sh.style.display = "none";
+      return;
+    }
+    document.body.classList.add("tech-protected");
+
+    if (!window.__techProtectBound) {
+      window.__techProtectBound = true;
+
+      document.addEventListener("contextmenu", e => { e.preventDefault(); return false; });
+      document.addEventListener("copy", e => { e.preventDefault(); showShield(1500); return false; });
+      document.addEventListener("cut", e => { e.preventDefault(); return false; });
+      document.addEventListener("selectstart", e => { e.preventDefault(); return false; });
+      document.addEventListener("dragstart", e => { e.preventDefault(); return false; });
+
+      document.addEventListener("keydown", e => {
+        const k = (e.key || "").toLowerCase();
+        if (k === "printscreen" || k === "f12" ||
+            (e.ctrlKey && ["p", "s", "u", "c"].includes(k)) ||
+            (e.ctrlKey && e.shiftKey && ["s", "i", "j", "c"].includes(k))) {
+          e.preventDefault();
+          showShield(3000);
+          return false;
+        }
+      });
+
+      document.addEventListener("keyup", e => {
+        if ((e.key || "").toLowerCase() === "printscreen") {
+          showShield(3000);
+          try { navigator.clipboard.writeText(""); } catch (err) {}
+        }
+      });
+
+      window.addEventListener("blur", () => { if (isTech()) showShield(2500); });
+      document.addEventListener("visibilitychange", () => { if (isTech() && document.hidden) showShield(2500); });
+    }
+  }
+
+  // مراقبة مستمرة لضمان الحماية عند الدخول
+  setInterval(() => {
+    activateTechProtection();
+    if (isTech() && typeof renderPermits === "function" && !window.__techPreviewInjected) {
+      window.__techPreviewInjected = true;
+      renderPermits();
+    }
+  }, 1500);
+
+  // بعد الدخول مباشرة
+  if (typeof currentUser !== "undefined" && currentUser) {
+    activateTechProtection();
+  }
+
+})();
+</script>
 </body>
 </html>
