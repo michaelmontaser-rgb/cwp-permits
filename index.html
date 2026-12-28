@@ -1487,5 +1487,59 @@ document.addEventListener("DOMContentLoaded",()=>{
 
 })();
 </script>
+<!-- إصلاح تقسيم الشاشة: الهيدر فوق والتصاريح تحته بدل ما يكونوا جنب بعض -->
+<script>
+(function () {
+  window.safeShow = function (id, show = true) {
+    const el = document.getElementById(id);
+    if (!el) return;
+
+    // شاشة التطبيق الرئيسية: لازم تفضل بلوك عادي (فوق بعض) مش flex
+    if (id === "appScreen") {
+      el.classList.toggle("hidden", !show);
+      el.style.display = show ? "block" : "none";
+      return;
+    }
+
+    // شاشة الدخول: نضمن إنها flex عشان تتوسط في الشاشة
+    if (id === "loginScreen") {
+      el.classList.toggle("hidden", !show);
+      el.style.display = show ? "flex" : "none";
+      return;
+    }
+
+    // أزرار التابات
+    if (id === "tabButtons") {
+      el.classList.toggle("hidden", !show);
+      el.classList.toggle("flex", show);
+      el.style.display = show ? "flex" : "none";
+      return;
+    }
+
+    // النوافذ المنبثقة (المودالات)
+    if (el.classList.contains("fixed")) {
+      el.classList.toggle("hidden", !show);
+      el.classList.toggle("flex", show);
+      el.style.display = show ? "flex" : "none";
+      return;
+    }
+
+    // باقي الأقسام (mainSection / trainingSection)
+    el.classList.toggle("hidden", !show);
+    el.style.display = show ? "block" : "none";
+  };
+
+  // إصلاح فوري لو شاشة التطبيق مفتوحة حالياً
+  const app = document.getElementById("appScreen");
+  if (app) {
+    if (typeof currentUser !== "undefined" && currentUser) {
+      app.classList.remove("hidden");
+      app.style.display = "block";
+    } else {
+      app.style.display = "none";
+    }
+  }
+})();
+</script>
 </body>
 </html>
