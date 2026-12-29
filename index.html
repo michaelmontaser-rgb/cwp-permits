@@ -2262,5 +2262,52 @@ document.addEventListener("DOMContentLoaded",()=>{
 
 })();
 </script>
+<!-- توليد الاسم الإنجليزي تلقائياً من العربي + السماح بيوزر عربي أو إنجليزي -->
+<script>
+(function () {
+  function arabicToEnglish(str) {
+    const map = {
+      'ا':'a','أ':'a','إ':'e','آ':'aa','ب':'b','ت':'t','ث':'th','ج':'j','ح':'h','خ':'kh',
+      'د':'d','ذ':'dh','ر':'r','ز':'z','س':'s','ش':'sh','ص':'s','ض':'d','ط':'t','ظ':'z',
+      'ع':'a','غ':'gh','ف':'f','ق':'q','ك':'k','ل':'l','م':'m','ن':'n','ه':'h','و':'w','ي':'y','ى':'a',
+      'ة':'a','ء':'','ئ':'e','ؤ':'o','پ':'p','چ':'ch','ژ':'zh','گ':'g'
+    };
+    return String(str || "").split("").map(ch => map[ch] !== undefined ? map[ch] : ch).join("")
+      .replace(/\s+/g, " ").replace(/[^A-Za-z\s\-]/g, "").trim();
+  }
+
+  window.arabicToEnglish = arabicToEnglish;
+
+  // عند الحفظ: لو الإنجليزي فاضي يتولد من العربي
+  const origSaveUser = window.saveUser;
+  window.saveUser = async function () {
+    const arEl = document.getElementById("uNameAr");
+    const enEl = document.getElementById("uNameEn");
+    if (arEl && enEl && arEl.value.trim() && !enEl.value.trim()) {
+      enEl.value = arabicToEnglish(arEl.value.trim());
+    }
+    if (typeof origSaveUser === "function") return origSaveUser.apply(this, arguments);
+  };
+
+  // زر صغير جنب حقل الإنجليزي لتوليده تلقائياً بضغطة
+  setInterval(function () {
+    const enEl = document.getElementById("uNameEn");
+    if (!enEl || document.getElementById("btnAutoEn")) return;
+    const wrap = enEl.parentElement;
+    if (!wrap) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "btnAutoEn";
+    btn.textContent = "⟳ توليد تلقائي من العربي";
+    btn.className = "text-[10px] text-emerald-700 underline mt-1";
+    btn.onclick = function () {
+      const ar = document.getElementById("uNameAr").value.trim();
+      if (!ar) { alert("اكتب الاسم بالعربي أولاً"); return; }
+      enEl.value = arabicToEnglish(ar);
+    };
+    wrap.appendChild(btn);
+  }, 800);
+})();
+</script>
 </body>
 </html>
