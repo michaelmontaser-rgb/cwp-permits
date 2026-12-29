@@ -2981,82 +2981,176 @@ document.addEventListener("DOMContentLoaded",()=>{
       cell.classList.add("cwp-merge-selected");
     }
   }, true);
+// ===== سجل التراجع (Undo / Redo) =====
+const cwpUndoStack = [];
+const cwpRedoStack = [];
+const CWP_MAX_HISTORY = 30;
 
-  window.mergeSelectedCells = function () {
-    const doc = document.getElementById("reportDoc");
-    if (!doc) return;
-    const cells = Array.from(selectedMergeCells).filter(c => doc.contains(c));
+function snapshotReportDoc() {
+  const doc = document.getElementById("reportDoc");
+  if (!doc) return null;
+  const clone = doc.cloneNode(true);
+  stripHandles(clone);
+  return clone.innerHTML;
+}
 
-    if (cells.length === 1) {
-      // لو خلية واحدة في جدول/عمود منفصل، وسّعها لتملأ الحاوية المتاحة
-      const cell = cells[0];
-      stripHandles(cell);
-      cell.style.width = "100%";
-      cell.style.maxWidth = "none";
-      const box = cell.closest("table") || cell.parentElement;
-      if (box) { box.style.width = "100%"; }
-      clearMergeSelection();
-      if (window.reportEditMode) addHandles(doc);
-      return;
-    }
+function pushUndoState() {
+  const snap = snapshotReportDoc();
+  if (snap === null) return;
+  if (cwpUndoStack[cwpUndoStack.length - 1] === snap) return;
+  cwpUndoStack.push(snap);
+  if (cwpUndoStack.length > CWP_MAX_HISTORY) cwpUndoStack.shift();
+  cwpRedoStack.length = 0;
+  updateUndoRedoButtons();
+}
 
-    if (cells.length < 2) {
-      alert("فعّل (تحديد للدمج) أو اضغط Ctrl + كليك على خليتين أو أكتر.");
-      return;
-    }
+function restoreSnapshot(snap) {
+  const doc = document.getElementById("reportDoc");
+  if (!doc || snap === null) return;
+  clearMergeSelection();
+  doc.innerHTML = snap;
+  if (window.reportEditMode) addHandles(doc);
+  updateUndoRedoButtons();
+}
 
-    // تجميع حسب الصف لو في نفس الجدول، وإلا توحيد العرض عبر الجداول المتجاورة
-    const byRow = new Map();
-    cells.forEach(c => {
-      const tr = c.closest("tr");
-      if (!byRow.has(tr)) byRow.set(tr, []);
-      byRow.get(tr).push(c);
-    });
+function updateUndoRedoButtons() {
+  const u = document.getElementById("btnUndoEdit");
+  const r = document.getElementById("btnRedoEdit");
+  if (u) u.disabled = cwpUndoStack.length === 0;
+  if (r) r.disabled = cwpRedoStack.length === 0;
+}
 
-    if (byRow.size === 1) {
-      const sameRowCells = Array.from(byRow.values())[0].sort((a, b) => a.cellIndex - b.cellIndex);
-      const target = sameRowCells[0];
-      stripHandles(target);
+window.undoReportEdit = function () {
+  if (!cwpUndoStack.length) return;
+  const cur = snapshotReportDoc();
+  if (cur !== null) cwpRedoStack.push(cur);
+  const prev = cwpUndoStack.pop();
+  restoreSnapshot(prev);
+};
 
-      let totalSpan = target.colSpan || 1;
-      const parts = [];
-      const firstHtml = target.innerHTML.trim();
-      if (firstHtml && firstHtml !== "&nbsp;") parts.push(firstHtml);
+window.redoReportEdit = function () {
+  if (!cwpRedoStack.length) return;
+  const cur = snapshotReportDoc();
+  if (cur !== null) cwpUndoStack.push(cur);
+  const next = cwpRedoStack.pop();
+  restoreSnapshot(next);
+};
 
-      for (let i = 1; i < sameRowCells.length; i++) {
-        const c = sameRowCells[i];
-        stripHandles(c);
-        totalSpan += (c.colSpan || 1);
-        const h = c.innerHTML.trim();
-        if (h && h !== "&nbsp;" && !parts.includes(h)) parts.push(h);
-        c.remove();
+// حفظ لقطة قبل السحب والكتابة
+document.addEventListener("mousedown", function (e) {
+  const doc = document.getElementById("reportDoc");
+  if (!doc || !window.reportEditMode || !doc.contains(e.target)) return;
+  if (e.target.closest(".cwp-col-resizer, .cwp-row-resizer")) pushUndoState();
+}, true);
+
+document.addEventListener("keydown", function (e) {
+  const doc = document.getElementById("reportDoc");
+  if (!doc || !window.reportEditMode) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+    e.preventDefault();
+    window.undoReportEdit();
+  } else if ((e.ctrlKey || e.metaKey) && ((e.key.toLowerCase() === "y") || (e.key.toLowerCase() === "z" && e.shiftKey))) {
+    e.preventDefault();
+    window.redoReportEdit();
+  }
+});
+  
+window.mergeSelectedCells = function () {
+  const doc = document.getElementById("reportDoc");
+  if (!doc) return;
+  const cells = Array.from(selectedMergeCells).filter(c => doc.contains(c));
+
+  if (!cells.length) {
+    alert("فعّل (تحديد للدمج) أو اضغط Ctrl + كليك على الخلية أو المنطقة المطلوبة.");
+    return;
+  }
+
+  pushUndoState();
+
+  // حالة 1: خلية واحدة جنبها حتة فاضية / فراغ في الصف أو الجدول
+  if (cells.length === 1) {
+    const cell = cells[0];
+    const tr = cell.closest("tr");
+    stripHandles(cell);
+
+    if (tr) {
+      const table = tr.closest("table");
+      let maxCols = 0;
+      table.querySelectorAll("tr").forEach(r => {
+        let sum = 0;
+        Array.from(r.cells).forEach(c => { sum += (c.colSpan || 1); });
+        if (sum > maxCols) maxCols = sum;
+      });
+      let currentSum = 0;
+      Array.from(tr.cells).forEach(c => { currentSum += (c.colSpan || 1); });
+      if (maxCols > currentSum) {
+        cell.colSpan = (cell.colSpan || 1) + (maxCols - currentSum);
       }
-
-      target.colSpan = totalSpan;
-      if (parts.length > 0) target.innerHTML = parts.join(" ");
-    } else {
-      // دمج/توسيع عبر صفوف أو جداول متعددة (مثل بلوكات 6/7 أو 8/9)
-      const sorted = cells.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-      const target = sorted[0];
-      const totalWidth = sorted.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0);
-      stripHandles(target);
-      for (let i = 1; i < sorted.length; i++) {
-        const c = sorted[i];
-        stripHandles(c);
-        const h = c.innerHTML.trim();
-        if (h && h !== "&nbsp;" && !target.innerHTML.includes(h)) {
-          target.innerHTML = (target.innerHTML.trim() + " " + h).trim();
-        }
-        c.remove();
-      }
-      target.style.boxSizing = "border-box";
-      target.style.width = Math.round(totalWidth) + "px";
-      target.style.maxWidth = "none";
     }
+
+    cell.style.boxSizing = "border-box";
+    cell.style.width = "100%";
+    cell.style.maxWidth = "none";
+    const box = cell.closest("table") || cell.parentElement;
+    if (box) box.style.width = "100%";
 
     clearMergeSelection();
     if (window.reportEditMode) addHandles(doc);
-  };
+    return;
+  }
+
+  // حالة 2: أكتر من خلية في نفس الصف
+  const byRow = new Map();
+  cells.forEach(c => {
+    const tr = c.closest("tr");
+    if (!byRow.has(tr)) byRow.set(tr, []);
+    byRow.get(tr).push(c);
+  });
+
+  if (byRow.size === 1) {
+    const sameRowCells = Array.from(byRow.values())[0].sort((a, b) => a.cellIndex - b.cellIndex);
+    const target = sameRowCells[0];
+    stripHandles(target);
+
+    let totalSpan = target.colSpan || 1;
+    const parts = [];
+    const firstHtml = target.innerHTML.trim();
+    if (firstHtml && firstHtml !== "&nbsp;") parts.push(firstHtml);
+
+    for (let i = 1; i < sameRowCells.length; i++) {
+      const c = sameRowCells[i];
+      stripHandles(c);
+      totalSpan += (c.colSpan || 1);
+      const h = c.innerHTML.trim();
+      if (h && h !== "&nbsp;" && !parts.includes(h)) parts.push(h);
+      c.remove();
+    }
+
+    target.colSpan = totalSpan;
+    if (parts.length > 0) target.innerHTML = parts.join(" ");
+  } else {
+    // حالة 3: خلايا في صفوف أو جداول مختلفة (توسيع بعرض المساحة المحددة)
+    const sorted = cells.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    const target = sorted[0];
+    const totalWidth = sorted.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0);
+    stripHandles(target);
+    for (let i = 1; i < sorted.length; i++) {
+      const c = sorted[i];
+      stripHandles(c);
+      const h = c.innerHTML.trim();
+      if (h && h !== "&nbsp;" && !target.innerHTML.includes(h)) {
+        target.innerHTML = (target.innerHTML.trim() + " " + h).trim();
+      }
+      c.remove();
+    }
+    target.style.boxSizing = "border-box";
+    target.style.width = Math.round(totalWidth) + "px";
+    target.style.maxWidth = "none";
+  }
+
+  clearMergeSelection();
+  if (window.reportEditMode) addHandles(doc);
+};
 
   window.unmergeSelectedCell = function () {
     const doc = document.getElementById("reportDoc");
@@ -3271,6 +3365,8 @@ document.addEventListener("DOMContentLoaded",()=>{
       <button type="button" id="btnToggleEdit" onclick="window.toggleReportEditMode()" class="bg-amber-600">✏️ تشغيل التعديل</button>
       <button type="button" id="btnMergeSelect" onclick="window.toggleMergeSelectMode()" class="bg-sky-600">🖱️ تحديد للدمج</button>
       <button type="button" onclick="window.mergeSelectedCells()" class="bg-indigo-600">🔗 دمج الخلايا</button>
+      <button type="button" id="btnUndoEdit" onclick="window.undoReportEdit()" class="bg-rose-600" disabled>↶ تراجع خطوة</button>
+<button type="button" id="btnRedoEdit" onclick="window.redoReportEdit()" class="bg-teal-600" disabled>↷ إعادة</button>
       <button type="button" onclick="window.unmergeSelectedCell()" class="bg-purple-600">⛓️‍💥 فك الدمج</button>
       <button type="button" onclick="window.saveEditedReport()" class="bg-emerald-600">💾 حفظ القالب لكل التصاريح</button>
       <button type="button" onclick="window.restoreOriginalReport()" class="bg-slate-500">↩️ حذف القالب واسترجاع الأصل</button>
@@ -3291,6 +3387,9 @@ document.addEventListener("DOMContentLoaded",()=>{
     const el = document.getElementById("printContent");
     if (el && typeof window.buildReport === "function") {
       el.innerHTML = window.buildReport(pid);
+      cwpUndoStack.length = 0;
+cwpRedoStack.length = 0;
+updateUndoRedoButtons();
     }
     const m = document.getElementById("printModal");
     if (m) { m.classList.remove("hidden"); m.classList.add("flex"); m.style.display = "flex"; }
