@@ -3864,7 +3864,193 @@ updateUndoRedoButtons();
   setTimeout(ensureAddonBar, 400);
 })();
 </script>
-</body>
-</html>
+<!-- إضافة مجمعة: تكبير التحديد الفعلي بالسلاية + إضافة/حذف الأعمدة -->
+<script>
+(function () {
+  function getDoc() {
+    return document.getElementById("reportDoc");
+  }
+
+  function pushUndoSafe() {
+    try {
+      const doc = getDoc();
+      if (!doc) return;
+      if (typeof window.cwpUndoStack !== "undefined" && Array.isArray(window.cwpUndoStack)) {
+        const clone = doc.cloneNode(true);
+        clone.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(n => n.remove());
+        clone.querySelectorAll(".cwp-merge-selected, .cwp-xl-sel").forEach(n => n.classList.remove("cwp-merge-selected", "cwp-xl-sel"));
+        window.cwpUndoStack.push(clone.innerHTML);
+        if (window.cwpUndoStack.length > 30) window.cwpUndoStack.shift();
+        if (Array.isArray(window.cwpRedoStack)) window.cwpRedoStack.length = 0;
+        if (typeof updateUndoRedoButtons === "function") updateUndoRedoButtons();
+      }
+    } catch (_) {}
+  }
+
+  // ===== 1) تكبير/تصغير التحديد الفعلي (تظليل بالماوس أو خلايا محددة أو كل الفورمة) =====
+  function getSelectedCellsSafe() {
+    const doc = getDoc();
+    if (!doc) return [];
+    const marked = Array.from(doc.querySelectorAll(".cwp-xl-sel, .cwp-merge-selected"));
+    if (marked.length) return marked.map(c => c.closest("td, th")).filter(Boolean);
+    const sel = window.getSelection();
+    if (sel && sel.anchorNode) {
+      const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+      const cell = node && node.closest("td, th");
+      if (cell && doc.contains(cell)) return [cell];
+    }
+    return [];
+  }
+
+  function getTargetsForFont() {
+    const doc = getDoc();
+    if (!doc) return [];
+
+    // نص مظلل بالماوس (حتى لو عبر أكتر من خلية أو سطر)
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+      const range = sel.getRangeAt(0);
+      const picked = new Set();
+      const walker = document.createTreeWalker(doc, NodeFilter.SHOW_ELEMENT);
+      let node = walker.currentNode;
+      while (node) {
+        if (range.intersectsNode(node) && node.matches("td, th, div, p, span, b, strong, label, font, li")) {
+          if (node.id !== "reportDoc") picked.add(node);
+        }
+        node = walker.nextNode();
+      }
+      if (picked.size) return Array.from(picked);
+    }
+
+    // لو المستخدم مختار "كل الفورمة" من قائمة النطاق
+    const bar = document.getElementById("cwpExcelAddonBar");
+    const scopeSel = bar ? bar.querySelector("select") : null;
+    if (scopeSel && scopeSel.value === "form") {
+      return Array.from(doc.querySelectorAll("td, th, div, p, span, b, strong, label, .inst-text, .prec-text, .tiny, .sec-title"));
+    }
+
+    // خلايا محددة + كل العناصر اللي جواها
+    const cells = getSelectedCellsSafe();
+    if (cells.length) {
+      const all = [];
+      cells.forEach(c => {
+        all.push(c);
+        c.querySelectorAll("div, p, span, b, strong, label, font").forEach(child => all.push(child));
+      });
+      return all;
+    }
+
+    return [];
+  }
+
+  let currentFontPx = 8;
+  window.cwpApplyFontSize = function (px) {
+    const val = Math.max(6, Math.min(24, Number(px) || 8));
+    currentFontPx = val;
+    const slider = document.getElementById("cwpFontSlider");
+    const label = document.getElementById("cwpFontLabel");
+    if (slider) slider.value = String(val);
+    if (label) label.textContent = val + "px";
+
+    const targets = getTargetsForFont();
+    if (!targets.length) return;
+    pushUndoSafe();
+    targets.forEach(el => {
+      el.style.setProperty("font-size", val + "px", "important");
+      el.style.lineHeight = val >= 12 ? "1.35" : "1.2";
+    });
+  };
+
+  window.cwpStepFontSize = function (delta) {
+    window.cwpApplyFontSize(currentFontPx + delta);
+  };
+
+  // ===== 2) إضافة وحذف الأعمدة =====
+  function getActiveCell() {
+    const doc = getDoc();
+    if (!doc) return null;
+    const marked = doc.querySelector(".cwp-xl-sel, .cwp-merge-selected");
+    if (marked) return marked.closest("td, th");
+    const sel = window.getSelection();
+    if (sel && sel.anchorNode) {
+      const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+      const cell = node && node.closest("td, th");
+      if (cell && doc.contains(cell)) return cell;
+    }
+    return null;
+  }
+
+  function getColIndex(cell) {
+    const tr = cell.closest("tr");
+    if (!tr) return -1;
+    let idx = 0;
+    for (const c of tr.cells) {
+      if (c === cell) return idx;
+      idx += (c.colSpan || 1);
+    }
+    return cell.cellIndex;
+  }
+
+  window.cwpXlColOp = function (op) {
+    const cell = getActiveCell();
+    if (!cell) {
+      alert("قف أو حدّد خلية في العمود المطلوب أولاً.");
+      return;
+    }
+    const table = cell.closest("table");
+    if (!table) return;
+    const colIdx = getColIndex(cell);
+    if (colIdx < 0) return;
+
+    pushUndoSafe();
+
+    Array.from(table.rows).forEach(tr => {
+      let cur = 0;
+      let target = null;
+      for (const c of tr.cells) {
+        const span = c.colSpan || 1;
+        if (colIdx >= cur && colIdx < cur + span) {
+          target = c;
+          break;
+        }
+        cur += span;
+      }
+
+      if (op === "addAfter") {
+        const tag = (target && target.tagName === "TH") ? "th" : "td";
+        const newCell = document.createElement(tag);
+        newCell.innerHTML = "&nbsp;";
+        if (target && target.style.width) newCell.style.width = target.style.width;
+        if (target) target.after(newCell);
+        else tr.appendChild(newCell);
+      } else if (op === "del") {
+        if (tr.cells.length <= 1) return;
+        if (target) {
+          if ((target.colSpan || 1) > 1) target.colSpan = target.colSpan - 1;
+          else target.remove();
+        }
+      }
+    });
+  };
+
+  function injectColButtons() {
+    const bar = document.getElementById("cwpExcelAddonBar");
+    if (!bar || document.getElementById("cwpColOpsGrp")) return;
+    const grp = document.createElement("div");
+    grp.id = "cwpColOpsGrp";
+    grp.className = "grp";
+    grp.innerHTML = `
+      <span>العمود:</span>
+      <button type="button" class="btn-dark" onclick="cwpXlColOp('addAfter')">+ عمود</button>
+      <button type="button" class="btn-light" onclick="cwpXlColOp('del')">- عمود</button>
+    `;
+    bar.appendChild(grp);
+  }
+
+  const obs = new MutationObserver(injectColButtons);
+  obs.observe(document.body, { childList: true, subtree: true });
+  setTimeout(injectColButtons, 400);
+})();
+</script>
 </body>
 </html>
