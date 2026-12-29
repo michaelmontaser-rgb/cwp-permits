@@ -3463,5 +3463,408 @@ updateUndoRedoButtons();
 };
 })();
 </script>
+<!-- إضافة إكسيل متقدمة + تكبير الخط وسلاية + محاذاة واتجاه تلقائي حسب اللغة -->
+<script>
+(function () {
+  const ADDON_ID = "cwpExcelAddonBar";
+  const STYLE_ID = "cwpExcelAddonStyle";
+
+  if (!document.getElementById(STYLE_ID)) {
+    const css = document.createElement("style");
+    css.id = STYLE_ID;
+    css.textContent = `
+      #${ADDON_ID} {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        background: #ecfeff;
+        border: 1px solid #06b6d4;
+        border-radius: 8px;
+        padding: 6px 10px;
+        margin: 6px 0 10px 0;
+        font-size: 12px;
+        direction: rtl;
+      }
+      #${ADDON_ID} .grp {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        padding: 3px 6px;
+      }
+      #${ADDON_ID} button, #${ADDON_ID} select {
+        font-size: 11px;
+        font-weight: 700;
+        border-radius: 5px;
+        padding: 4px 8px;
+        cursor: pointer;
+        border: 1px solid transparent;
+      }
+      #${ADDON_ID} .btn-dark { background: #0f172a; color: #fff; }
+      #${ADDON_ID} .btn-blue { background: #2563eb; color: #fff; }
+      #${ADDON_ID} .btn-indigo { background: #4f46e5; color: #fff; }
+      #${ADDON_ID} .btn-emerald { background: #059669; color: #fff; }
+      #${ADDON_ID} .btn-amber { background: #d97706; color: #fff; }
+      #${ADDON_ID} .btn-rose { background: #e11d48; color: #fff; }
+      #${ADDON_ID} .btn-light { background: #f1f5f9; color: #0f172a; border-color: #cbd5e1; }
+      #${ADDON_ID} input[type="range"] { width: 110px; accent-color: #0284c7; cursor: pointer; }
+      .cwp-xl-sel { outline: 2px solid #0284c7 !important; background: #e0f2fe !important; }
+      @media print { #${ADDON_ID} { display: none !important; } }
+    `;
+    document.head.appendChild(css);
+  }
+
+  const xlSelected = new Set();
+  let xlDragActive = false;
+  let xlTargetScope = "selection"; // "selection" | "form"
+  let xlFontPx = 8;
+
+  function getDoc() {
+    return document.getElementById("reportDoc");
+  }
+
+  function pushHistorySafe() {
+    try {
+      const doc = getDoc();
+      if (!doc) return;
+      if (typeof window.cwpUndoStack !== "undefined" && Array.isArray(window.cwpUndoStack)) {
+        const clone = doc.cloneNode(true);
+        clone.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(n => n.remove());
+        clone.querySelectorAll(".cwp-merge-selected, .cwp-xl-sel").forEach(n => n.classList.remove("cwp-merge-selected", "cwp-xl-sel"));
+        window.cwpUndoStack.push(clone.innerHTML);
+        if (window.cwpUndoStack.length > 30) window.cwpUndoStack.shift();
+        if (Array.isArray(window.cwpRedoStack)) window.cwpRedoStack.length = 0;
+        if (typeof updateUndoRedoButtons === "function") updateUndoRedoButtons();
+      }
+    } catch (_) {}
+  }
+
+  function cleanCellForCopy(cell) {
+    const clone = cell.cloneNode(true);
+    clone.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(n => n.remove());
+    return clone.innerHTML.trim();
+  }
+
+  function reattachHandlesIfEditing() {
+    const doc = getDoc();
+    if (!doc || !window.reportEditMode) return;
+    doc.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(n => n.remove());
+    doc.querySelectorAll("td, th").forEach(cell => {
+      cell.dispatchEvent(new Event("cwp-refresh-handles"));
+    });
+    if (typeof window.toggleReportEditMode === "function") {
+      // إعادة تفعيل المقابض عبر إيقاف وتشغيل سريع لو الدالة الداخلية غير متاحة
+      const ev = new CustomEvent("cwp:rebindHandles");
+      doc.dispatchEvent(ev);
+    }
+  }
+
+  function clearXlSelection() {
+    xlSelected.forEach(c => c.classList.remove("cwp-xl-sel", "cwp-merge-selected"));
+    xlSelected.clear();
+  }
+
+  function getSelectedCells() {
+    const doc = getDoc();
+    if (!doc) return [];
+    const arr = Array.from(xlSelected).filter(c => doc.contains(c));
+    if (arr.length) return arr;
+    const sel = window.getSelection();
+    if (sel && sel.anchorNode) {
+      const cell = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest("td, th");
+      if (cell && doc.contains(cell)) return [cell];
+    }
+    return [];
+  }
+
+  function getTargetElements() {
+    const doc = getDoc();
+    if (!doc) return [];
+    if (xlTargetScope === "form") {
+      return Array.from(doc.querySelectorAll("td, th, .inst-text, .prec-text, .tiny, .sec-title"));
+    }
+    const cells = getSelectedCells();
+    return cells.length ? cells : Array.from(doc.querySelectorAll("td, th"));
+  }
+
+  // تحديد متعدد بالماوس أو Ctrl/Shift + كليك
+  document.addEventListener("mousedown", function (e) {
+    const doc = getDoc();
+    if (!doc || !doc.contains(e.target)) return;
+    if (e.target.closest(".cwp-col-resizer, .cwp-row-resizer")) return;
+    const cell = e.target.closest("td, th");
+    if (!cell) return;
+
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      if (xlSelected.has(cell)) {
+        xlSelected.delete(cell);
+        cell.classList.remove("cwp-xl-sel");
+      } else {
+        xlSelected.add(cell);
+        cell.classList.add("cwp-xl-sel");
+      }
+      return;
+    }
+
+    if (e.shiftKey) {
+      xlDragActive = true;
+      xlSelected.add(cell);
+      cell.classList.add("cwp-xl-sel");
+    }
+  }, true);
+
+  document.addEventListener("mouseover", function (e) {
+    if (!xlDragActive) return;
+    const doc = getDoc();
+    const cell = e.target.closest("td, th");
+    if (doc && cell && doc.contains(cell)) {
+      xlSelected.add(cell);
+      cell.classList.add("cwp-xl-sel");
+    }
+  });
+
+  document.addEventListener("mouseup", function () {
+    xlDragActive = false;
+  });
+
+  // ===== أدوات الدمج (إكسيل) =====
+  window.cwpXlMerge = function (mode) {
+    const doc = getDoc();
+    if (!doc) return;
+    const cells = getSelectedCells();
+    if (cells.length < 2) {
+      alert("حدّد خليتين أو أكتر (Ctrl + كليك أو Shift + سحب) للدمج.");
+      return;
+    }
+    pushHistorySafe();
+
+    const byRow = new Map();
+    cells.forEach(c => {
+      const tr = c.closest("tr");
+      if (!byRow.has(tr)) byRow.set(tr, []);
+      byRow.get(tr).push(c);
+    });
+
+    if (mode === "across") {
+      byRow.forEach(rowCells => {
+        const sorted = rowCells.sort((a, b) => a.cellIndex - b.cellIndex);
+        if (sorted.length < 2) return;
+        const first = sorted[0];
+        let span = first.colSpan || 1;
+        const texts = [cleanCellForCopy(first)].filter(Boolean);
+        for (let i = 1; i < sorted.length; i++) {
+          span += (sorted[i].colSpan || 1);
+          const h = cleanCellForCopy(sorted[i]);
+          if (h && h !== "&nbsp;" && !texts.includes(h)) texts.push(h);
+          sorted[i].remove();
+        }
+        first.colSpan = span;
+        first.innerHTML = texts.join(" ");
+        first.style.textAlign = "center";
+      });
+      clearXlSelection();
+      return;
+    }
+
+    if (byRow.size === 1) {
+      const sorted = Array.from(byRow.values())[0].sort((a, b) => a.cellIndex - b.cellIndex);
+      const first = sorted[0];
+      let span = first.colSpan || 1;
+      const parts = [];
+      const firstHtml = cleanCellForCopy(first);
+      if (firstHtml && firstHtml !== "&nbsp;") parts.push(firstHtml);
+
+      for (let i = 1; i < sorted.length; i++) {
+        span += (sorted[i].colSpan || 1);
+        const h = cleanCellForCopy(sorted[i]);
+        if (mode === "combine" && h && h !== "&nbsp;" && !parts.includes(h)) parts.push(h);
+        sorted[i].remove();
+      }
+      first.colSpan = span;
+      if (mode === "combine" && parts.length) first.innerHTML = parts.join(" / ");
+      if (mode === "center") first.style.textAlign = "center";
+    } else {
+      // دمج عمودي/شبكي بسيط ضمن نفس الجدول
+      const first = cells[0];
+      const tr = first.closest("tr");
+      const table = tr?.closest("table");
+      if (!table) return;
+      const rows = Array.from(table.rows);
+      const startRowIdx = rows.indexOf(tr);
+      const rowIndices = Array.from(byRow.keys()).map(r => rows.indexOf(r)).sort((a, b) => a - b);
+      const rowSpan = rowIndices[rowIndices.length - 1] - rowIndices[0] + 1;
+      const colSpan = Math.max(1, Array.from(byRow.get(tr) || [first]).reduce((s, c) => s + (c.colSpan || 1), 0));
+
+      const parts = [];
+      cells.forEach(c => {
+        const h = cleanCellForCopy(c);
+        if (h && h !== "&nbsp;" && !parts.includes(h)) parts.push(h);
+      });
+
+      const anchor = rows[rowIndices[0]].cells[first.cellIndex] || first;
+      cells.forEach(c => { if (c !== anchor) c.remove(); });
+      anchor.rowSpan = Math.max(1, rowSpan);
+      anchor.colSpan = Math.max(1, colSpan);
+      if (mode === "combine" && parts.length) anchor.innerHTML = parts.join(" / ");
+      if (mode === "center") anchor.style.textAlign = "center";
+    }
+
+    clearXlSelection();
+  };
+
+  window.cwpXlUnmerge = function () {
+    const cells = getSelectedCells();
+    if (!cells.length) return;
+    pushHistorySafe();
+    cells.forEach(cell => {
+      const cSpan = cell.colSpan || 1;
+      const rSpan = cell.rowSpan || 1;
+      if (cSpan > 1) {
+        cell.colSpan = 1;
+        for (let i = 1; i < cSpan; i++) {
+          const td = document.createElement(cell.tagName.toLowerCase());
+          td.innerHTML = "&nbsp;";
+          cell.after(td);
+        }
+      }
+      if (rSpan > 1) cell.rowSpan = 1;
+    });
+    clearXlSelection();
+  };
+
+  window.cwpXlRowOp = function (op) {
+    const cells = getSelectedCells();
+    const tr = cells[0]?.closest("tr");
+    if (!tr || !tr.parentElement) return;
+    pushHistorySafe();
+    if (op === "addBelow") {
+      const clone = tr.cloneNode(true);
+      clone.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(n => n.remove());
+      clone.querySelectorAll("td, th").forEach(c => { c.innerHTML = "&nbsp;"; c.classList.remove("cwp-xl-sel", "cwp-merge-selected"); });
+      tr.after(clone);
+    } else if (op === "del") {
+      if (tr.parentElement.rows && tr.parentElement.rows.length > 1) tr.remove();
+    }
+    clearXlSelection();
+  };
+
+  // ===== المحاذاة والاتجاه حسب اللغة =====
+  window.cwpSetAlign = function (align) {
+    const targets = getTargetElements();
+    if (!targets.length) return;
+    pushHistorySafe();
+    targets.forEach(el => {
+      el.style.textAlign = align;
+      if (align === "right") { el.dir = "rtl"; el.style.direction = "rtl"; }
+      if (align === "left")  { el.dir = "ltr"; el.style.direction = "ltr"; }
+    });
+  };
+
+  function detectLangDir(text) {
+    const clean = (text || "").replace(/[^\u0600-\u06FFa-zA-Z]/g, "");
+    const ar = (clean.match(/[\u0600-\u06FF]/g) || []).length;
+    const en = (clean.match(/[a-zA-Z]/g) || []).length;
+    if (ar === 0 && en === 0) return null;
+    return ar >= en ? "rtl" : "ltr";
+  }
+
+  window.cwpAutoDirByLang = function () {
+    const targets = getTargetElements();
+    if (!targets.length) return;
+    pushHistorySafe();
+    targets.forEach(el => {
+      const dir = detectLangDir(el.textContent || "");
+      if (!dir) return;
+      el.setAttribute("dir", dir);
+      el.style.direction = dir;
+      el.style.textAlign = dir === "rtl" ? "right" : "left";
+    });
+  };
+
+  // ===== تكبير / تصغير الخط + السلاية =====
+  window.cwpApplyFontSize = function (px) {
+    const val = Math.max(6, Math.min(24, Number(px) || 8));
+    xlFontPx = val;
+    const slider = document.getElementById("cwpFontSlider");
+    const label = document.getElementById("cwpFontLabel");
+    if (slider) slider.value = String(val);
+    if (label) label.textContent = val + "px";
+
+    const targets = getTargetElements();
+    if (!targets.length) return;
+    pushHistorySafe();
+    targets.forEach(el => {
+      el.style.fontSize = val + "px";
+      el.style.lineHeight = val >= 12 ? "1.35" : "1.2";
+    });
+  };
+
+  window.cwpStepFontSize = function (delta) {
+    window.cwpApplyFontSize(xlFontPx + delta);
+  };
+
+  window.cwpSetScope = function (scope) {
+    xlTargetScope = scope === "form" ? "form" : "selection";
+  };
+
+  function ensureAddonBar() {
+    const modal = document.getElementById("printModal");
+    if (!modal || document.getElementById(ADDON_ID)) return;
+    const anchor = document.getElementById("cwpEditToolbar") || modal.querySelector(".no-print");
+    if (!anchor || !anchor.parentElement) return;
+
+    const bar = document.createElement("div");
+    bar.id = ADDON_ID;
+    bar.className = "no-print";
+    bar.innerHTML = `
+      <div class="grp">
+        <span>النطاق:</span>
+        <select onchange="cwpSetScope(this.value)" title="تطبيق الخط والمحاذاة على">
+          <option value="selection">الخلايا المحددة</option>
+          <option value="form">كل الفورمة</option>
+        </select>
+      </div>
+
+      <div class="grp">
+        <span>الخط:</span>
+        <button type="button" class="btn-light" onclick="cwpStepFontSize(-1)">A-</button>
+        <input id="cwpFontSlider" type="range" min="6" max="24" step="0.5" value="8" oninput="cwpApplyFontSize(this.value)">
+        <span id="cwpFontLabel" style="min-width:36px;text-align:center;font-weight:700;">8px</span>
+        <button type="button" class="btn-light" onclick="cwpStepFontSize(1)">A+</button>
+      </div>
+
+      <div class="grp">
+        <span>محاذاة:</span>
+        <button type="button" class="btn-light" onclick="cwpSetAlign('right')">يمين</button>
+        <button type="button" class="btn-light" onclick="cwpSetAlign('center')">الوسط</button>
+        <button type="button" class="btn-light" onclick="cwpSetAlign('left')">شمال</button>
+        <button type="button" class="btn-amber" onclick="cwpAutoDirByLang()">🌐 حسب اللغة</button>
+      </div>
+
+      <div class="grp">
+        <span>إكسيل:</span>
+        <button type="button" class="btn-indigo" onclick="cwpXlMerge('center')">دمج وتوسيط</button>
+        <button type="button" class="btn-blue" onclick="cwpXlMerge('across')">دمج أفقي لكل صف</button>
+        <button type="button" class="btn-emerald" onclick="cwpXlMerge('combine')">دمج + جمع النص</button>
+        <button type="button" class="btn-rose" onclick="cwpXlUnmerge()">فك الدمج</button>
+        <button type="button" class="btn-dark" onclick="cwpXlRowOp('addBelow')">+ صف</button>
+        <button type="button" class="btn-light" onclick="cwpXlRowOp('del')">- صف</button>
+      </div>
+    `;
+    anchor.insertAdjacentElement("afterend", bar);
+  }
+
+  const obs = new MutationObserver(() => ensureAddonBar());
+  obs.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("DOMContentLoaded", ensureAddonBar);
+  setTimeout(ensureAddonBar, 400);
+})();
+</script>
+</body>
+</html>
 </body>
 </html>
