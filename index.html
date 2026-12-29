@@ -4151,5 +4151,73 @@ updateUndoRedoButtons();
   window.addEventListener("blur", stopDrag);
 })();
 </script>
+<!-- إلغاء سحب الأعمدة نهائياً + تحديد عمود كامل أو خلية واحدة بالكليك فقط -->
+<script>
+(function () {
+  function getDoc() {
+    return document.getElementById("reportDoc");
+  }
+
+  function getVisualColIndex(cell) {
+    const tr = cell && cell.closest("tr");
+    if (!tr) return -1;
+    let idx = 0;
+    for (const c of tr.cells) {
+      if (c === cell) return idx;
+      idx += (c.colSpan || 1);
+    }
+    return cell.cellIndex;
+  }
+
+  function clearMarks() {
+    const doc = getDoc();
+    if (!doc) return;
+    doc.querySelectorAll(".cwp-col-drag-lock, .cwp-xl-sel, .cwp-merge-selected").forEach(el => {
+      el.classList.remove("cwp-col-drag-lock", "cwp-xl-sel", "cwp-merge-selected");
+    });
+  }
+
+  // منع أي سحب تلقائي يلتقط خلايا مجاورة في وضع التحديد
+  document.addEventListener("mousemove", function (e) {
+    if (e.shiftKey || e.altKey) {
+      const doc = getDoc();
+      if (doc && doc.contains(e.target) && !e.target.closest(".cwp-col-resizer, .cwp-row-resizer")) {
+        e.stopPropagation();
+      }
+    }
+  }, true);
+
+  // Alt + كليك على أي خلية = يحدد عمودها فقط داخل نفس الجدول
+  document.addEventListener("click", function (e) {
+    const doc = getDoc();
+    if (!doc || !doc.contains(e.target)) return;
+    if (e.target.closest(".cwp-col-resizer, .cwp-row-resizer")) return;
+
+    const cell = e.target.closest("td, th");
+    if (!cell) return;
+
+    if (e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      const table = cell.closest("table");
+      const colIdx = getVisualColIndex(cell);
+      if (!table || colIdx < 0) return;
+
+      clearMarks();
+      Array.from(table.rows).forEach(row => {
+        let cur = 0;
+        for (const c of row.cells) {
+          const span = c.colSpan || 1;
+          if (colIdx >= cur && colIdx < cur + span) {
+            c.classList.add("cwp-xl-sel", "cwp-col-drag-lock");
+            break;
+          }
+          cur += span;
+        }
+      });
+    }
+  }, true);
+})();
+</script>
 </body>
 </html>
