@@ -2761,376 +2761,14 @@ document.addEventListener("DOMContentLoaded",()=>{
 
 })();
 </script>
-(function () {
 
-  const GLOBAL_KEY = "cwp_global_report_template_v1";
-
-  // ===== ستايل شريط الأدوات =====
-  const st = document.createElement("style");
-  st.textContent = `
-    #reportDoc.edit-mode { outline: 2px dashed #f59e0b; outline-offset: 4px; cursor: text; }
-    #reportDoc.edit-mode td, #reportDoc.edit-mode th { cursor: text; position: relative; }
-    #reportDoc.edit-mode td:hover, #reportDoc.edit-mode th:hover { background-color: #fffbeb; }
-    #reportDoc.edit-mode img { pointer-events: none; }
-    .cwp-col-resizer { position: absolute; top: 0; left: -3px; width: 6px; height: 100%; cursor: col-resize; background: transparent; z-index: 20; }
-    .cwp-col-resizer:hover, .cwp-col-resizer.active { background: #f59e0b; }
-    .cwp-row-resizer { position: absolute; left: 0; bottom: -3px; width: 100%; height: 6px; cursor: row-resize; background: transparent; z-index: 20; }
-    .cwp-row-resizer:hover, .cwp-row-resizer.active { background: #f59e0b; }
-    .cwp-edit-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; font-size: 12px; }
-    .cwp-edit-toolbar button { padding: 5px 10px; border-radius: 6px; font-weight: bold; cursor: pointer; border: none; font-size: 12px; color: #fff; }
-  `;
-  document.head.appendChild(st);
-
-  // ===== دوال مساعدة =====
-  function stripHandles(root) {
-    if (!root) return;
-    root.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(h => h.remove());
-  }
-
-  function isDynamicCell(cell) {
-    if (!cell) return false;
-    if (cell.querySelector("img")) return true;
-    const text = (cell.textContent || "").trim();
-    if (!text) return false;
-    if (/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/.test(text)) return true;
-    if (/\b\d{4}-\d{2}-\d{2}\b/.test(text)) return true;
-    if (/\b\d{1,2}:\d{2}\b/.test(text)) return true;
-    if (/CWP-[A-Z0-9]+-\d{4}-\d{2}/i.test(text)) return true;
-    try {
-      if (typeof profilesList !== "undefined" && Array.isArray(profilesList)) {
-        for (const u of profilesList) {
-          const n = (u.full_name || u.full_name_ar || "").trim();
-          if (n && n.length > 3 && text.includes(n)) return true;
-        }
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  // ===== إضافة المقابض لوضع التعديل =====
-  function addHandles(doc) {
-    doc.querySelectorAll("td, th").forEach(cell => {
-      if (!cell.querySelector(":scope > .cwp-col-resizer")) {
-        const cr = document.createElement("div");
-        cr.className = "cwp-col-resizer";
-        cr.title = "اسحب لتغيير عرض العمود";
-        cr.addEventListener("mousedown", startColResize);
-        cr.addEventListener("touchstart", startColResize, { passive: false });
-        cell.appendChild(cr);
-      }
-      if (!cell.querySelector(":scope > .cwp-row-resizer")) {
-        const rr = document.createElement("div");
-        rr.className = "cwp-row-resizer";
-        rr.title = "اسحب لتغيير ارتفاع الصف";
-        rr.addEventListener("mousedown", startRowResize);
-        rr.addEventListener("touchstart", startRowResize, { passive: false });
-        cell.appendChild(rr);
-      }
-    });
-  }
-  function removeHandles(doc) {
-    if (!doc) return;
-    doc.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(h => h.remove());
-  }
-
-function startColResize(e) {
-    e.preventDefault(); e.stopPropagation();
-    const handle = e.currentTarget; handle.classList.add("active");
-    const cell = handle.closest("td, th");
-    const startX = e.touches ? e.touches[0].clientX : e.clientX;
-    const startWidth = cell.getBoundingClientRect().width;
-    const useWholeCol = !!e.shiftKey;
-
-    function onMove(ev) {
-      const x = ev.touches ? ev.touches[0].clientX : ev.clientX;
-      const nw = Math.max(20, startWidth + (x - startX));
-      if (useWholeCol || ev.shiftKey) {
-        const table = cell.closest("table");
-        const colIndex = cell.cellIndex;
-        table.querySelectorAll("tr").forEach(tr => {
-          if (tr.cells[colIndex]) {
-            tr.cells[colIndex].style.width = nw + "px";
-            tr.cells[colIndex].style.minWidth = nw + "px";
-          }
-        });
-      } else {
-        cell.style.width = nw + "px";
-        cell.style.minWidth = nw + "px";
-      }
-    }
-
-    function onUp() {
-      handle.classList.remove("active");
-      document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp);
-      document.removeEventListener("touchmove", onMove); document.removeEventListener("touchend", onUp);
-    }
-    document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
-    document.addEventListener("touchmove", onMove, { passive: false }); document.addEventListener("touchend", onUp);
-  }
-
-  function startRowResize(e) {
-    e.preventDefault(); e.stopPropagation();
-    const handle = e.currentTarget; handle.classList.add("active");
-    const cell = handle.closest("td, th"); const tr = cell.closest("tr");
-    const startY = e.touches ? e.touches[0].clientY : e.clientY;
-    const startHeight = tr.getBoundingClientRect().height;
-    function onMove(ev) {
-      const y = ev.touches ? ev.touches[0].clientY : ev.clientY;
-      tr.style.height = Math.max(10, startHeight + (y - startY)) + "px";
-    }
-    function onUp() {
-      handle.classList.remove("active");
-      document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp);
-      document.removeEventListener("touchmove", onMove); document.removeEventListener("touchend", onUp);
-    }
-    document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
-    document.addEventListener("touchmove", onMove, { passive: false }); document.addEventListener("touchend", onUp);
-  }
-
-  // ===== وضع التعديل =====
-  window.reportEditMode = false;
-  window.toggleReportEditMode = function () {
-    const doc = document.getElementById("reportDoc");
-    if (!doc) return;
-    window.reportEditMode = !window.reportEditMode;
-    const btn = document.getElementById("btnToggleEdit");
-    if (window.reportEditMode) {
-      doc.classList.add("edit-mode");
-      doc.setAttribute("contenteditable", "true");
-      addHandles(doc);
-      if (btn) { btn.textContent = "✖ إيقاف التعديل"; btn.className = "bg-red-600"; }
-    } else {
-      doc.classList.remove("edit-mode");
-      doc.removeAttribute("contenteditable");
-      removeHandles(doc);
-      if (btn) { btn.textContent = "✏️ تشغيل التعديل"; btn.className = "bg-amber-600"; }
-    }
-  };
-
-  // ===== قراءة/كتابة القالب العام =====
-  async function getGlobalOverrides() {
-    try {
-      const raw = localStorage.getItem(GLOBAL_KEY);
-      if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    try {
-      if (typeof db !== "undefined" && db) {
-        const { data } = await db.from("fixed_instructions").select("text_content")
-          .eq("category", "report_template").eq("target_key", "global").maybeSingle();
-        if (data && data.text_content) {
-          localStorage.setItem(GLOBAL_KEY, data.text_content);
-          return JSON.parse(data.text_content);
-        }
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  async function saveGlobalOverrides(ovs) {
-    localStorage.setItem(GLOBAL_KEY, JSON.stringify(ovs));
-    try {
-      if (typeof db !== "undefined" && db) {
-        const { data } = await db.from("fixed_instructions").select("id")
-          .eq("category", "report_template").eq("target_key", "global").maybeSingle();
-        if (data && data.id) {
-          await db.from("fixed_instructions").update({ text_content: JSON.stringify(ovs) }).eq("id", data.id);
-        } else {
-          await db.from("fixed_instructions").insert([{
-            category: "report_template", target_key: "global", item_order: 0,
-            text_content: JSON.stringify(ovs)
-          }]);
-        }
-      }
-    } catch (e) {}
-  }
-
-  async function applyGlobalOverrides() {
-    const ovs = await getGlobalOverrides();
-    if (!ovs) return;
-    const doc = document.getElementById("reportDoc");
-    if (!doc) return;
-    const tables = doc.querySelectorAll("table");
-    tables.forEach((table, ti) => {
-      const rows = table.querySelectorAll("tr");
-      rows.forEach((row, ri) => {
-        const cells = row.querySelectorAll(":scope > td, :scope > th");
-        cells.forEach((cell, ci) => {
-          const key = ti + "-" + ri + "-" + ci;
-          const ov = ovs[key];
-          if (!ov) return;
-          if (ov.width) cell.style.width = ov.width;
-          if (ov.minWidth) cell.style.minWidth = ov.minWidth;
-          if (ov.height) row.style.height = ov.height;
-          if (ov.html !== undefined && !isDynamicCell(cell)) cell.innerHTML = ov.html;
-        });
-      });
-    });
-  }
-
-  // ===== حفظ التعديل كقالب عام =====
-  window.saveEditedReport = async function () {
-    const doc = document.getElementById("reportDoc");
-    const pid = window.currentPermitId || (typeof currentPermitId !== "undefined" ? currentPermitId : null);
-    if (!doc || !pid) { alert("لا يوجد تصريح محفوظ"); return; }
-
-    const wasEdit = !!window.reportEditMode;
-    if (wasEdit) window.toggleReportEditMode();
-
-    let origDoc = null;
-    if (typeof window.buildReport === "function") {
-      const tmp = document.createElement("div");
-      tmp.innerHTML = window.buildReport(pid);
-      origDoc = tmp.firstElementChild;
-      stripHandles(origDoc);
-    }
-
-    const clone = doc.cloneNode(true);
-    stripHandles(clone);
-
-    const overrides = {};
-    const tables = clone.querySelectorAll("table");
-    const origTables = origDoc ? origDoc.querySelectorAll("table") : [];
-
-    tables.forEach((table, ti) => {
-      const origTable = origTables[ti];
-      const rows = table.querySelectorAll("tr");
-      const origRows = origTable ? origTable.querySelectorAll("tr") : [];
-      rows.forEach((row, ri) => {
-        const origRow = origRows[ri];
-        if (!origRow) return;
-        const cells = row.querySelectorAll(":scope > td, :scope > th");
-        const origCells = origRow.querySelectorAll(":scope > td, :scope > th");
-        cells.forEach((cell, ci) => {
-          const origCell = origCells[ci];
-          if (!origCell) return;
-          const key = ti + "-" + ri + "-" + ci;
-          const ov = {};
-          if (cell.style.width && cell.style.width !== origCell.style.width) ov.width = cell.style.width;
-          if (cell.style.minWidth && cell.style.minWidth !== origCell.style.minWidth) ov.minWidth = cell.style.minWidth;
-          if (row.style.height && row.style.height !== origRow.style.height) ov.height = row.style.height;
-          if (!isDynamicCell(cell)) {
-            const curHtml = cell.innerHTML.trim();
-            const origHtml = origCell.innerHTML.trim();
-            if (curHtml !== origHtml) ov.html = curHtml;
-          }
-          if (Object.keys(ov).length) overrides[key] = ov;
-        });
-      });
-    });
-
-    if (Object.keys(overrides).length === 0) {
-      const existing = await getGlobalOverrides();
-      if (existing && Object.keys(existing).length > 0) {
-        if (!confirm("لا توجد تعديلات جديدة. هل تريد حذف القالب الحالي؟")) {
-          if (wasEdit) window.toggleReportEditMode();
-          return;
-        }
-        await saveGlobalOverrides({});
-        alert("تم حذف القالب العام.");
-      } else {
-        alert("لا توجد تعديلات للحفظ.");
-      }
-      if (wasEdit) window.toggleReportEditMode();
-      return;
-    }
-
-    await saveGlobalOverrides(overrides);
-    alert("✅ تم حفظ القالب لكل التصاريح. أي تصريح هتفتحه هيتطبق عليه التنسيق تلقائياً.");
-    if (wasEdit) window.toggleReportEditMode();
-  };
-
-  // ===== حذف القالب العام =====
-  window.restoreOriginalReport = async function () {
-    if (!confirm("حذف القالب العام واسترجاع التنسيق الافتراضي لكل التصاريح؟")) return;
-    localStorage.removeItem(GLOBAL_KEY);
-    try {
-      if (typeof db !== "undefined" && db) {
-        await db.from("fixed_instructions").delete()
-          .eq("category", "report_template").eq("target_key", "global");
-      }
-    } catch (e) {}
-    const pid = window.currentPermitId;
-    if (pid && typeof window.buildReport === "function") {
-      const el = document.getElementById("printContent");
-      if (el) el.innerHTML = window.buildReport(pid);
-    }
-    alert("تم حذف القالب العام. التصاريح هترجع للشكل الافتراضي.");
-  };
-
-  // ===== شريط الأدوات =====
-  function ensureGlobalToolbar() {
-    const modal = document.getElementById("printModal");
-    if (!modal) return;
-    const header = modal.querySelector(".no-print");
-    if (!header) return;
-
-    const oldBar = document.getElementById("cwpEditToolbar");
-    if (oldBar) oldBar.remove();
-
-    const bar = document.createElement("div");
-    bar.id = "cwpEditToolbar";
-    bar.className = "cwp-edit-toolbar no-print";
-    bar.innerHTML = `
-      <span class="font-bold text-amber-900">🖊️ تحرير مباشر:</span>
-      <button type="button" id="btnToggleEdit" onclick="window.toggleReportEditMode()" class="bg-amber-600">✏️ تشغيل التعديل</button>
-      <button type="button" onclick="window.saveEditedReport()" class="bg-emerald-600">💾 حفظ القالب لكل التصاريح</button>
-      <button type="button" onclick="window.restoreOriginalReport()" class="bg-slate-500">↩️ حذف القالب واسترجاع الأصل</button>
-      <span class="text-[11px] text-amber-900">اسحب حدود الأعمدة/الصفوف بالماوس، عدّل النصوص، ثم اضغط حفظ القالب. أي تصريح تفتحه هيتطبق عليه التنسيق تلقائياً.</span>
-    `;
-    header.parentElement.insertBefore(bar, header.nextSibling);
-  }
-
-  // ===== فتح المعاينة + تطبيق القالب =====
-  window.openPrintView = function (pid) {
-    if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician") {
-      alert("غير مسموح للفنيين بمعاينة أو طباعة التصريح");
-      return;
-    }
-    window.currentPermitId = pid;
-    window.reportEditMode = false;
-
-    const el = document.getElementById("printContent");
-    if (el && typeof window.buildReport === "function") {
-      el.innerHTML = window.buildReport(pid);
-    }
-    const m = document.getElementById("printModal");
-    if (m) { m.classList.remove("hidden"); m.classList.add("flex"); m.style.display = "flex"; }
-
-    setTimeout(async () => {
-      await applyGlobalOverrides();
-      ensureGlobalToolbar();
-    }, 250);
-  };
-
-  // ===== تصدير PDF/Word مع إزالة المقابض =====
-  const origPDF = window.downloadPDF;
-  window.downloadPDF = function () {
-    const doc = document.getElementById("reportDoc");
-    const wasEdit = !!window.reportEditMode;
-    if (doc && wasEdit) window.toggleReportEditMode();
-    const r = typeof origPDF === "function" ? origPDF() : null;
-    if (doc && wasEdit) window.toggleReportEditMode();
-    return r;
-  };
-  const origWord = window.downloadWord;
-  window.downloadWord = function () {
-    const doc = document.getElementById("reportDoc");
-    const wasEdit = !!window.reportEditMode;
-    if (doc && wasEdit) window.toggleReportEditMode();
-    const r = typeof origWord === "function" ? origWord() : null;
-    if (doc && wasEdit) window.toggleReportEditMode();
-    return r;
-  };
-
-})();
-</script>
 <!-- قالب عام لتنسيق التقرير: تعديل مرة واحدة يتطبق على كل التصاريح مع الحفاظ على البيانات الديناميكية -->
 <script>
 (function () {
 
   const GLOBAL_KEY = "cwp_global_report_template_v1";
 
-  // ===== ستايل شريط الأدوات والتمرير =====
+  // ===== ستايل شريط الأدوات والمقابض =====
   const st = document.createElement("style");
   st.textContent = `
     #reportDoc.edit-mode { outline: 2px dashed #f59e0b; outline-offset: 4px; cursor: text; }
@@ -3143,37 +2781,6 @@ function startColResize(e) {
     .cwp-row-resizer:hover, .cwp-row-resizer.active { background: #f59e0b; }
     .cwp-edit-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; font-size: 12px; }
     .cwp-edit-toolbar button { padding: 5px 10px; border-radius: 6px; font-weight: bold; cursor: pointer; border: none; font-size: 12px; color: #fff; }
-
-    #printModal { overflow: hidden !important; }
-    #printModal > div,
-    #printModal .modal-body,
-    #printModal .print-body {
-      display: flex;
-      flex-direction: column;
-      max-height: 96vh;
-      overflow: hidden;
-    }
-    #printModal .no-print,
-    .cwp-edit-toolbar {
-      position: static !important;
-      flex-shrink: 0;
-      z-index: 60;
-      background: #ffffff;
-    }
-    #printContent {
-      flex: 1 1 auto;
-      min-height: 0;
-      overflow-y: auto !important;
-      overflow-x: auto !important;
-      -webkit-overflow-scrolling: touch;
-      overscroll-behavior: contain;
-      padding-bottom: 24px;
-    }
-    #reportDoc {
-      overflow: visible !important;
-      max-height: none !important;
-      height: auto !important;
-    }
   `;
   document.head.appendChild(st);
 
@@ -3224,6 +2831,7 @@ function startColResize(e) {
       }
     });
   }
+
   function removeHandles(doc) {
     if (!doc) return;
     doc.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(h => h.remove());
@@ -3240,18 +2848,23 @@ function startColResize(e) {
     function onMove(ev) {
       const x = ev.touches ? ev.touches[0].clientX : ev.clientX;
       const nw = Math.max(20, startWidth + (x - startX));
-      if (useWholeCol || ev.shiftKey) {
+      const wholeCol = useWholeCol || ev.shiftKey;
+
+      if (wholeCol) {
         const table = cell.closest("table");
         const colIndex = cell.cellIndex;
         table.querySelectorAll("tr").forEach(tr => {
           if (tr.cells[colIndex]) {
             tr.cells[colIndex].style.width = nw + "px";
             tr.cells[colIndex].style.minWidth = nw + "px";
+            tr.cells[colIndex].style.maxWidth = nw + "px";
           }
         });
       } else {
+        cell.style.boxSizing = "border-box";
         cell.style.width = nw + "px";
         cell.style.minWidth = nw + "px";
+        cell.style.maxWidth = nw + "px";
       }
     }
 
@@ -3356,6 +2969,7 @@ function startColResize(e) {
           if (!ov) return;
           if (ov.width) cell.style.width = ov.width;
           if (ov.minWidth) cell.style.minWidth = ov.minWidth;
+          if (ov.maxWidth) cell.style.maxWidth = ov.maxWidth;
           if (ov.height) row.style.height = ov.height;
           if (ov.html !== undefined && !isDynamicCell(cell)) cell.innerHTML = ov.html;
         });
@@ -3403,6 +3017,7 @@ function startColResize(e) {
           const ov = {};
           if (cell.style.width && cell.style.width !== origCell.style.width) ov.width = cell.style.width;
           if (cell.style.minWidth && cell.style.minWidth !== origCell.style.minWidth) ov.minWidth = cell.style.minWidth;
+          if (cell.style.maxWidth && cell.style.maxWidth !== origCell.style.maxWidth) ov.maxWidth = cell.style.maxWidth;
           if (row.style.height && row.style.height !== origRow.style.height) ov.height = row.style.height;
           if (!isDynamicCell(cell)) {
             const curHtml = cell.innerHTML.trim();
