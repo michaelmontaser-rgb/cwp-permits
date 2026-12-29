@@ -1832,5 +1832,435 @@ document.addEventListener("DOMContentLoaded",()=>{
 
 })();
 </script>
+<!-- تصغير قسم عزل الطاقة + تحكم يدوي في مقاسات الجداول + إصلاح تصدير PDF و Word -->
+<script>
+(function () {
+
+  // ===== 1) الإعدادات الافتراضية للتنسيق =====
+  const DEF_STYLE = {
+    base: 7.4,
+    table: 6.9,
+    tiny: 6.4,
+    inst: 8.2,
+    prec: 6.8,
+    title: 7.6,
+    isoFont: 6.2,
+    isoRowHeight: 5,        // mm لصفوف LOTO
+    workerRowHeight: 3.4,   // mm لصفوف الفنيين
+    lineHeight: 1.2,
+    marginMm: 4,
+    pdfScale: 2
+  };
+
+  let reportStyle = Object.assign({}, DEF_STYLE);
+  const STYLE_KEY = "cwp_report_style_v5";
+
+  function loadStyle() {
+    try {
+      const raw = localStorage.getItem(STYLE_KEY);
+      if (raw) reportStyle = Object.assign({}, DEF_STYLE, JSON.parse(raw));
+    } catch (e) {}
+  }
+  function saveStyle() {
+    try { localStorage.setItem(STYLE_KEY, JSON.stringify(reportStyle)); } catch (e) {}
+  }
+  loadStyle();
+
+  // ===== 2) تطبيق التنسيق على DOM التقرير =====
+  function applyStylesToReportEl(el) {
+    if (!el) return;
+    el.style.setProperty("--cwp-base", reportStyle.base + "px");
+    el.style.setProperty("--cwp-table", reportStyle.table + "px");
+    el.style.setProperty("--cwp-tiny", reportStyle.tiny + "px");
+    el.style.setProperty("--cwp-inst", reportStyle.inst + "px");
+    el.style.setProperty("--cwp-prec", reportStyle.prec + "px");
+    el.style.setProperty("--cwp-title", reportStyle.title + "px");
+    el.style.setProperty("--cwp-iso", reportStyle.isoFont + "px");
+    el.style.setProperty("--cwp-lh", String(reportStyle.lineHeight));
+
+    el.querySelectorAll(".cwp-a4, .cwp-a4 table, .cwp-a4 td, .cwp-a4 th").forEach(n => {
+      n.style.fontFamily = "Arial, 'Segoe UI', Tahoma, sans-serif";
+    });
+
+    // تطبيق مباشر على صفوف الفنيين
+    el.querySelectorAll(".worker-row").forEach(tr => {
+      tr.style.height = reportStyle.workerRowHeight + "mm";
+    });
+  }
+
+  // ===== 3) جعل قسم عزل الطاقة أصغر ومضغوط =====
+  function compactIsolationSection(rootEl) {
+    if (!rootEl) return;
+    const tables = Array.from(rootEl.querySelectorAll("table"));
+    tables.forEach(tb => {
+      const txt = tb.textContent || "";
+      if (txt.includes("Power Isolation") || txt.includes("عزل الطاقة")) {
+        tb.style.marginBottom = "1px";
+        tb.querySelectorAll("td, th").forEach(cell => {
+          cell.style.padding = "1px 2px";
+          cell.style.fontSize = reportStyle.isoFont + "px";
+          cell.style.lineHeight = "1.15";
+        });
+        tb.querySelectorAll("tr").forEach(tr => {
+          const t = tr.textContent || "";
+          if (t.includes("LOTO") || t.includes("مكان القفل")) {
+            tr.style.height = reportStyle.isoRowHeight + "mm";
+          }
+          if (tr.querySelectorAll("td").length === 3 && (t.includes("Electrical Isolation") || t.includes("Mechanical Isolation") || t.includes("Pneumatic Isolation"))) {
+            tr.style.height = (reportStyle.isoRowHeight + 2) + "mm";
+          }
+        });
+      }
+    });
+  }
+
+  // ===== 4) تغليف buildReport لتصغير العزل واستخدام الأنماط =====
+  const origBuildReport = window.buildReport;
+  window.buildReport = function (pid) {
+    let html = typeof origBuildReport === "function" ? origBuildReport.apply(this, arguments) : "";
+    if (!html) return html;
+
+    // نستخدم حاوية مؤقتة لتعديل DOM ثم نرجع HTML
+    const temp = document.createElement("div");
+    temp.innerHTML = html;
+    const doc = temp.firstElementChild;
+    if (doc) {
+      compactIsolationSection(doc);
+      applyStylesToReportEl(doc);
+    }
+    return temp.innerHTML;
+  };
+
+  // ===== 5) تحويل أي flex/grid إلى جدول أو بلوك قبل التصدير =====
+  function sanitizeForExport(clone) {
+    // إزالة أي عناصر flex/grid واستبدالها بـ block للحفاظ على الترتيب في Word و PDF
+    clone.querySelectorAll("*").forEach(el => {
+      const cs = window.getComputedStyle(el);
+      if (cs.display === "flex" || cs.display === "inline-flex" || cs.display === "grid") {
+        el.style.display = "block";
+        el.style.width = "100%";
+      }
+      // تثبيت الأنماط المحسوبة الأساسية
+      el.style.boxSizing = "border-box";
+    });
+
+    // إزالة أي خصائص CSS variable نهائياً وتحويلها لقيم صريحة
+    const baseFont = reportStyle.base + "px";
+    const tableFont = reportStyle.table + "px";
+    const tinyFont = reportStyle.tiny + "px";
+    const instFont = reportStyle.inst + "px";
+    const precFont = reportStyle.prec + "px";
+    const titleFont = reportStyle.title + "px";
+    const isoFont = reportStyle.isoFont + "px";
+
+    clone.querySelectorAll(".tiny, .tiny *").forEach(n => n.style.fontSize = tinyFont);
+    clone.querySelectorAll(".inst-text, .inst-text *").forEach(n => n.style.fontSize = instFont);
+    clone.querySelectorAll(".prec-text, .prec-text *").forEach(n => n.style.fontSize = precFont);
+    clone.querySelectorAll(".sec-title").forEach(n => n.style.fontSize = titleFont);
+    clone.querySelectorAll(".th").forEach(n => n.style.fontSize = tableFont);
+
+    // تعيين خط افتراضي للكل لو مش محدد
+    clone.querySelectorAll("td, th").forEach(cell => {
+      if (!cell.style.fontSize) cell.style.fontSize = tableFont;
+    });
+    clone.style.fontSize = baseFont;
+    clone.style.lineHeight = String(reportStyle.lineHeight);
+  }
+
+  // ===== 6) إصلاح تصدير PDF =====
+  window.downloadPDF = function () {
+    if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician") {
+      alert("غير مسموح للفنيين بتصدير PDF");
+      return;
+    }
+    const el = document.getElementById("reportDoc");
+    if (!el) return;
+
+    applyStylesToReportEl(el);
+    compactIsolationSection(el);
+
+    const clone = el.cloneNode(true);
+    sanitizeForExport(clone);
+    clone.style.width = "198mm";
+    clone.style.margin = "0 auto";
+    clone.style.background = "#fff";
+
+    const wrapper = document.createElement("div");
+    wrapper.style.position = "fixed";
+    wrapper.style.left = "-9999px";
+    wrapper.style.top = "0";
+    wrapper.style.width = "198mm";
+    wrapper.style.background = "#fff";
+    wrapper.appendChild(clone);
+    document.body.appendChild(wrapper);
+
+    const m = reportStyle.marginMm;
+    html2pdf().set({
+      margin: [m, m, m, m],
+      filename: `permit_${typeof currentPermitId !== "undefined" && currentPermitId ? currentPermitId : "report"}.pdf`,
+      image: { type: "jpeg", quality: 0.98 },
+      html2canvas: {
+        scale: reportStyle.pdfScale || 2,
+        useCORS: true,
+        logging: false,
+        scrollY: 0,
+        windowWidth: 900
+      },
+      jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"], after: ".cwp-page" }
+    }).from(clone).save().then(() => {
+      try { document.body.removeChild(wrapper); } catch (e) {}
+    }).catch(() => {
+      try { document.body.removeChild(wrapper); } catch (e) {}
+    });
+  };
+
+  // ===== 7) إصلاح تصدير Word =====
+  window.downloadWord = function () {
+    if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician") {
+      alert("غير مسموح للفنيين بتصدير Word");
+      return;
+    }
+    const el = document.getElementById("reportDoc");
+    if (!el) return;
+
+    applyStylesToReportEl(el);
+    compactIsolationSection(el);
+
+    const clone = el.cloneNode(true);
+    sanitizeForExport(clone);
+
+    // إزالة الكلاسات التي قد تتعارض مع Word والاعتماد على الأنماط المضمنة
+    clone.removeAttribute("class");
+    clone.querySelectorAll("*").forEach(n => {
+      // الاحتفاظ فقط بكلاسات الاتجاه الضرورية
+      const cls = n.className || "";
+      const keep = [];
+      if (cls.includes("rtl")) keep.push("rtl");
+      if (cls.includes("ltr")) keep.push("ltr");
+      if (cls.includes("center")) keep.push("center");
+      if (cls.includes("sec-title")) keep.push("sec-title");
+      if (cls.includes("th")) keep.push("th");
+      if (cls.includes("cwp-page")) keep.push("cwp-page");
+      n.className = keep.join(" ");
+    });
+
+    const pt = px => (px * 0.75).toFixed(2) + "pt";
+    const marginPt = (reportStyle.marginMm * 2.83465).toFixed(1);
+
+    const wordCss = `
+      @page WordSection1 {
+        size: 595.3pt 841.9pt;
+        margin: ${marginPt}pt ${marginPt}pt ${marginPt}pt ${marginPt}pt;
+        mso-page-orientation: portrait;
+        mso-header-margin: 0;
+        mso-footer-margin: 0;
+      }
+      div.WordSection1 { page: WordSection1; }
+      body {
+        font-family: Arial, 'Segoe UI', Tahoma, sans-serif;
+        direction: rtl;
+        font-size: ${pt(reportStyle.base)};
+        line-height: ${reportStyle.lineHeight};
+        margin: 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        table-layout: fixed;
+        mso-table-lspace: 0pt;
+        mso-table-rspace: 0pt;
+        font-size: ${pt(reportStyle.table)};
+      }
+      td, th {
+        border: 1px solid #0f172a;
+        padding: 1px 2px;
+        vertical-align: middle;
+        font-family: Arial, sans-serif;
+        font-size: ${pt(reportStyle.table)};
+      }
+      .th, .sec-title {
+        background: #eef2f7;
+        font-weight: bold;
+        text-align: center;
+      }
+      .sec-title { font-size: ${pt(reportStyle.title)}; }
+      .tiny, .tiny * { font-size: ${pt(reportStyle.tiny)}; }
+      .inst-text, .inst-text * { font-size: ${pt(reportStyle.inst)}; line-height: ${reportStyle.lineHeight}; }
+      .prec-text, .prec-text * { font-size: ${pt(reportStyle.prec)}; line-height: 1.15; }
+      .ltr { direction: ltr; text-align: left; }
+      .rtl { direction: rtl; text-align: right; }
+      .center { text-align: center; }
+      .cwp-page { page-break-after: always; }
+      .cwp-page:last-child { page-break-after: auto; }
+      img { max-height: 20px; }
+    `;
+
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" dir="rtl">
+      <head><meta charset="utf-8"><style>${wordCss}</style></head>
+      <body><div class="WordSection1">${clone.outerHTML}</div></body></html>`;
+
+    const blob = new Blob(["\ufeff", html], { type: "application/msword" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `permit_${typeof currentPermitId !== "undefined" && currentPermitId ? currentPermitId : "report"}.doc`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  // ===== 8) لوحة تنسيق موسعة + زر ضبط تلقائي لصفحتين =====
+  const FIELDS = [
+    ["isoFont", "حجم خط قسم عزل الطاقة", 4.5, 8.5, 0.1],
+    ["isoRowHeight", "ارتفاع صفوف LOTO (مم)", 3, 12, 0.5],
+    ["workerRowHeight", "ارتفاع صفوف الفنيين (مم)", 2.5, 6, 0.1],
+    ["table", "حجم خط الجداول (PPE/فنيين)", 5, 10, 0.1],
+    ["prec", "حجم خط الاحتياطات", 5, 9, 0.1],
+    ["inst", "حجم خط التعليمات", 6, 11, 0.1],
+    ["tiny", "حجم خط الإقرارات", 5, 9, 0.1],
+    ["title", "حجم خط العناوين", 6, 11, 0.1],
+    ["lineHeight", "تباعد السطور", 1, 1.5, 0.02],
+    ["marginMm", "هوامش الصفحة (مم)", 2, 10, 0.5],
+    ["pdfScale", "دقة PDF", 1, 3, 0.25]
+  ];
+
+  window.openStylePanel = function () {
+    if (typeof currentUser !== "undefined" && currentUser && currentUser.role === "technician") {
+      alert("غير مسموح للفنيين");
+      return;
+    }
+    const modal = document.getElementById("stylePanelModal");
+    const body = document.getElementById("stylePanelBody");
+    if (!modal || !body) return;
+
+    body.innerHTML = `
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-base text-amber-700">⚙️ تنسيق التقرير والجداول</h3>
+        <button type="button" onclick="window.safeShow ? safeShow('stylePanelModal',false) : document.getElementById('stylePanelModal').classList.add('hidden')" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button>
+      </div>
+      <button type="button" onclick="window.autoFitTwoPages()" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded font-bold text-xs">🎯 ضبط تلقائي ليدخل في صفحتين A4 (وش وضهر)</button>
+      ${FIELDS.map(([k, label, mn, mx, st]) => `
+        <div class="space-y-1">
+          <div class="flex justify-between">
+            <label class="font-bold">${label}</label>
+            <span id="lbl_${k}" class="font-mono text-emerald-700">${reportStyle[k]}</span>
+          </div>
+          <input type="range" id="rng_${k}" min="${mn}" max="${mx}" step="${st}" value="${reportStyle[k]}" class="w-full" oninput="window.updateReportStyleField('${k}', this.value)">
+        </div>
+      `).join("")}
+      <div class="flex flex-wrap gap-2 pt-2">
+        <button type="button" onclick="window.resetReportStyle()" class="bg-slate-200 px-3 py-1.5 rounded font-bold">استرجاع الافتراضي</button>
+        <button type="button" onclick="window.saveReportStyleNow()" class="bg-emerald-600 text-white px-4 py-1.5 rounded font-bold">💾 حفظ التنسيق</button>
+      </div>
+      <p class="text-[10px] text-slate-500">أي تعديل يتطبق فورًا على المعاينة، والحفظ يحفظه لكل الأجهزة، والتصدير PDF/Word يخرج بنفس الإعدادات.</p>
+    `;
+
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    modal.style.display = "flex";
+  };
+
+  window.updateReportStyleField = function (k, v) {
+    const num = parseFloat(v);
+    if (isNaN(num)) return;
+    reportStyle[k] = num;
+    const lbl = document.getElementById("lbl_" + k);
+    if (lbl) lbl.textContent = num;
+    const el = document.getElementById("reportDoc");
+    if (el) {
+      applyStylesToReportEl(el);
+      compactIsolationSection(el);
+    }
+    saveStyle();
+  };
+
+  window.saveReportStyleNow = function () {
+    saveStyle();
+    alert("تم حفظ تنسيق التقرير.");
+  };
+
+  window.resetReportStyle = function () {
+    reportStyle = Object.assign({}, DEF_STYLE);
+    FIELDS.forEach(([k]) => {
+      const r = document.getElementById("rng_" + k);
+      const l = document.getElementById("lbl_" + k);
+      if (r) r.value = reportStyle[k];
+      if (l) l.textContent = reportStyle[k];
+    });
+    const el = document.getElementById("reportDoc");
+    if (el) {
+      applyStylesToReportEl(el);
+      compactIsolationSection(el);
+    }
+    saveStyle();
+  };
+
+  // ضبط تلقائي لصفحتين A4: تصغير تدريجي حتى يقترب الارتفاع من صفحتين
+  window.autoFitTwoPages = function () {
+    const el = document.getElementById("reportDoc");
+    if (!el) return;
+
+    let attempts = 0;
+    const maxAttempts = 18;
+    const targetMaxHeightPx = 2060; // ~ 2 صفحات A4 عند 96dpi مع هوامش
+
+    // تصفير للبداية
+    reportStyle.isoRowHeight = 5;
+    reportStyle.workerRowHeight = 3.2;
+    reportStyle.table = 6.7;
+    reportStyle.prec = 6.6;
+    reportStyle.inst = 8;
+    reportStyle.tiny = 6.2;
+    reportStyle.title = 7.4;
+    reportStyle.base = 7.2;
+    reportStyle.lineHeight = 1.18;
+
+    const stepDown = () => {
+      attempts++;
+      applyStylesToReportEl(el);
+      compactIsolationSection(el);
+      const h = el.scrollHeight;
+      if (h <= targetMaxHeightPx || attempts >= maxAttempts) return false;
+
+      if (reportStyle.isoRowHeight > 3.2) reportStyle.isoRowHeight = Math.max(3.2, reportStyle.isoRowHeight - 0.4);
+      if (reportStyle.workerRowHeight > 2.6) reportStyle.workerRowHeight = Math.max(2.6, reportStyle.workerRowHeight - 0.2);
+      if (reportStyle.table > 5.6) reportStyle.table = Math.max(5.6, reportStyle.table - 0.2);
+      if (reportStyle.prec > 5.4) reportStyle.prec = Math.max(5.4, reportStyle.prec - 0.2);
+      if (reportStyle.inst > 6.8) reportStyle.inst = Math.max(6.8, reportStyle.inst - 0.2);
+      if (reportStyle.tiny > 5.4) reportStyle.tiny = Math.max(5.4, reportStyle.tiny - 0.15);
+      if (reportStyle.title > 6.2) reportStyle.title = Math.max(6.2, reportStyle.title - 0.15);
+      if (reportStyle.lineHeight > 1.08) reportStyle.lineHeight = Math.max(1.08, reportStyle.lineHeight - 0.015);
+      return true;
+    };
+
+    while (stepDown()) {}
+
+    // تحديث قيم اللوحة
+    FIELDS.forEach(([k]) => {
+      const r = document.getElementById("rng_" + k);
+      const l = document.getElementById("lbl_" + k);
+      if (r) r.value = reportStyle[k];
+      if (l) l.textContent = reportStyle[k];
+    });
+
+    saveStyle();
+    alert("تم ضبط المقاسات تلقائياً لتناسب صفحتين A4 (وش وضهر). يمكنك تعديل أي شريط يدويًا بعد ذلك.");
+  };
+
+  // ===== 9) تطبيق التنسيق على المعاينة فور فتحها =====
+  const origOpenPrintView = window.openPrintView;
+  window.openPrintView = function (pid) {
+    if (typeof origOpenPrintView === "function") origOpenPrintView(pid);
+    setTimeout(() => {
+      const el = document.getElementById("reportDoc");
+      if (el) {
+        applyStylesToReportEl(el);
+        compactIsolationSection(el);
+      }
+    }, 120);
+  };
+
+})();
+</script>
 </body>
 </html>
