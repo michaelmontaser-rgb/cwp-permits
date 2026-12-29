@@ -4052,5 +4052,104 @@ updateUndoRedoButtons();
   setTimeout(injectColButtons, 400);
 })();
 </script>
+<!-- إصلاح تحديد العمود بالسحب: منع التقاط الخلايا المجاورة بالخطأ -->
+<script>
+(function () {
+  function getDoc() {
+    return document.getElementById("reportDoc");
+  }
+
+  function getVisualColIndex(cell) {
+    const tr = cell && cell.closest("tr");
+    if (!tr) return -1;
+    let idx = 0;
+    for (const c of tr.cells) {
+      if (c === cell) return idx;
+      idx += (c.colSpan || 1);
+    }
+    return cell.cellIndex;
+  }
+
+  let dragColActive = false;
+  let dragTable = null;
+  let dragColIdx = -1;
+  let dragStartRow = -1;
+
+  function clearColDragMarks() {
+    const doc = getDoc();
+    if (!doc) return;
+    doc.querySelectorAll(".cwp-col-drag-lock").forEach(el => {
+      el.classList.remove("cwp-col-drag-lock", "cwp-xl-sel", "cwp-merge-selected");
+    });
+  }
+
+  document.addEventListener("mousedown", function (e) {
+    const doc = getDoc();
+    if (!doc || !doc.contains(e.target)) return;
+    if (e.target.closest(".cwp-col-resizer, .cwp-row-resizer")) return;
+
+    const cell = e.target.closest("td, th");
+    if (!cell) return;
+
+    // السحب مع Alt أو Shift للعمود: نثبت الجدول ورقم العمود فقط
+    if (e.shiftKey || e.altKey) {
+      const table = cell.closest("table");
+      const tr = cell.closest("tr");
+      if (!table || !tr) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      clearColDragMarks();
+      dragColActive = true;
+      dragTable = table;
+      dragColIdx = getVisualColIndex(cell);
+      dragStartRow = tr.rowIndex;
+
+      cell.classList.add("cwp-xl-sel", "cwp-col-drag-lock");
+    }
+  }, true);
+
+  document.addEventListener("mouseover", function (e) {
+    if (!dragColActive || !dragTable) return;
+    const cell = e.target.closest("td, th");
+    if (!cell) return;
+
+    const table = cell.closest("table");
+    const tr = cell.closest("tr");
+    if (table !== dragTable || !tr) return;
+
+    const colIdx = getVisualColIndex(cell);
+    if (colIdx !== dragColIdx) return; // تجاهل أي خلية بره نفس العمود
+
+    const minR = Math.min(dragStartRow, tr.rowIndex);
+    const maxR = Math.max(dragStartRow, tr.rowIndex);
+
+    clearColDragMarks();
+    Array.from(dragTable.rows).forEach(row => {
+      if (row.rowIndex < minR || row.rowIndex > maxR) return;
+      let cur = 0;
+      for (const c of row.cells) {
+        const span = c.colSpan || 1;
+        if (dragColIdx >= cur && dragColIdx < cur + span) {
+          c.classList.add("cwp-xl-sel", "cwp-col-drag-lock");
+          break;
+        }
+        cur += span;
+      }
+    });
+  }, true);
+
+  function stopDrag() {
+    dragColActive = false;
+    dragTable = null;
+    dragColIdx = -1;
+    dragStartRow = -1;
+  }
+
+  document.addEventListener("mouseup", stopDrag, true);
+  window.addEventListener("blur", stopDrag);
+})();
+</script>
 </body>
 </html>
