@@ -2877,46 +2877,6 @@ document.addEventListener("DOMContentLoaded",()=>{
     doc.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(h => h.remove());
   }
 
-  function startColResize(e) {
-    e.preventDefault(); e.stopPropagation();
-    const handle = e.currentTarget; handle.classList.add("active");
-    const cell = handle.closest("td, th");
-    const startX = e.touches ? e.touches[0].clientX : e.clientX;
-    const startWidth = cell.getBoundingClientRect().width;
-    const useWholeCol = !!e.shiftKey;
-
-    function onMove(ev) {
-      const x = ev.touches ? ev.touches[0].clientX : ev.clientX;
-      const nw = Math.max(20, startWidth + (x - startX));
-      const wholeCol = useWholeCol || ev.shiftKey;
-
-      if (wholeCol) {
-        const table = cell.closest("table");
-        const colIndex = cell.cellIndex;
-        table.querySelectorAll("tr").forEach(tr => {
-          if (tr.cells[colIndex]) {
-            tr.cells[colIndex].style.width = nw + "px";
-            tr.cells[colIndex].style.minWidth = nw + "px";
-            tr.cells[colIndex].style.maxWidth = nw + "px";
-          }
-        });
-      } else {
-        cell.style.boxSizing = "border-box";
-        cell.style.width = nw + "px";
-        cell.style.minWidth = nw + "px";
-        cell.style.maxWidth = nw + "px";
-      }
-    }
-
-    function onUp() {
-      handle.classList.remove("active");
-      document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp);
-      document.removeEventListener("touchmove", onMove); document.removeEventListener("touchend", onUp);
-    }
-    document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
-    document.addEventListener("touchmove", onMove, { passive: false }); document.addEventListener("touchend", onUp);
-  }
-
   function startRowResize(e) {
     e.preventDefault(); e.stopPropagation();
     const handle = e.currentTarget; handle.classList.add("active");
@@ -3259,14 +3219,14 @@ document.addEventListener("DOMContentLoaded",()=>{
     const cell = handle.closest("td, th");
     const startX = e.touches ? e.touches[0].clientX : e.clientX;
     const startWidth = cell.getBoundingClientRect().width;
-    const useWholeCol = !!e.shiftKey;
+    const singleCellOnly = !!(e.altKey || e.shiftKey);
 
     function onMove(ev) {
       const x = ev.touches ? ev.touches[0].clientX : ev.clientX;
       const nw = Math.max(20, startWidth + (x - startX));
-      const wholeCol = useWholeCol || ev.shiftKey;
+      const isSingleCell = singleCellOnly || ev.altKey || ev.shiftKey;
 
-      if (wholeCol) {
+      if (!isSingleCell) {
         const table = cell.closest("table");
         const colIndex = cell.cellIndex;
         table.querySelectorAll("tr").forEach(tr => {
@@ -3293,6 +3253,24 @@ document.addEventListener("DOMContentLoaded",()=>{
     document.addEventListener("touchmove", onMove, { passive: false }); document.addEventListener("touchend", onUp);
   }
 
+  function startRowResize(e) {
+    e.preventDefault(); e.stopPropagation();
+    const handle = e.currentTarget; handle.classList.add("active");
+    const cell = handle.closest("td, th"); const tr = cell.closest("tr");
+    const startY = e.touches ? e.touches[0].clientY : e.clientY;
+    const startHeight = tr.getBoundingClientRect().height;
+    function onMove(ev) {
+      const y = ev.touches ? ev.touches[0].clientY : ev.clientY;
+      tr.style.height = Math.max(10, startHeight + (y - startY)) + "px";
+    }
+    function onUp() {
+      handle.classList.remove("active");
+      document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp);
+      document.removeEventListener("touchmove", onMove); document.removeEventListener("touchend", onUp);
+    }
+    document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
+    document.addEventListener("touchmove", onMove, { passive: false }); document.addEventListener("touchend", onUp);
+  }
   function startRowResize(e) {
     e.preventDefault(); e.stopPropagation();
     const handle = e.currentTarget; handle.classList.add("active");
