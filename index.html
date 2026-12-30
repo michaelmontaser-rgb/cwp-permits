@@ -4483,5 +4483,358 @@ updateUndoRedoButtons();
 
 })();
 </script>
+<script>
+  if (!window.saveEditedReport && window.savedEditedReport) {
+    window.saveEditedReport = window.savedEditedReport;
+  }
+</script>
+<style>
+  #reportDoc img[src="logo.png"] {
+    height: 40px !important;
+    max-height: none !important;
+  }
+</style>
+<!-- الحفظ النهائي للقالب: حذف الصفوف + الدمج + المحاذاة + اللوجو -->
+<script>
+(function () {
+
+  // ===== 1) ستايل مساعد =====
+  const st = document.createElement("style");
+  st.textContent = `
+    #reportDoc img[src="logo.png"] { height: 42px !important; max-height: none !important; }
+    #reportDoc.edit-mode tr[data-cwp-hidden="1"] { display: table-row !important; opacity: .35; outline: 1px dashed #ef4444; }
+    #reportDoc.edit-mode tr[data-cwp-hidden="1"] > td { background: #fee2e2 !important; }
+  `;
+  document.head.appendChild(st);
+
+  function isDyn(cell) {
+    if (!cell) return false;
+    if (cell.querySelector("img")) return true;
+    const text = (cell.textContent || "").trim();
+    if (!text) return false;
+    if (/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/.test(text)) return true;
+    if (/\b\d{4}-\d{2}-\d{2}\b/.test(text)) return true;
+    if (/\b\d{1,2}:\d{2}\b/.test(text)) return true;
+    if (/CWP-[A-Z0-9]+-\d{4}-\d{2}/i.test(text)) return true;
+    try {
+      if (typeof profilesList !== "undefined" && Array.isArray(profilesList)) {
+        for (const u of profilesList) {
+          const n = (u.full_name || u.full_name_ar || "").trim();
+          if (n && n.length > 3 && text.includes(n)) return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  const KEY = "cwp_report_template_v3";
+
+  async function getTpl() {
+    try { const raw = localStorage.getItem(KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+    try {
+      if (typeof db !== "undefined" && db) {
+        const { data } = await db.from("fixed_instructions").select("text_content")
+          .eq("category", "report_template").eq("target_key", "global").maybeSingle();
+        if (data && data.text_content) {
+          const parsed = JSON.parse(data.text_content);
+          localStorage.setItem(KEY, data.text_content);
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function setTpl(obj) {
+    const json = JSON.stringify(obj);
+    localStorage.setItem(KEY, json);
+    try {
+      if (typeof db !== "undefined" && db) {
+        const { data } = await db.from("fixed_instructions").select("id")
+          .eq("category", "report_template").eq("target_key", "global").maybeSingle();
+        if (data && data.id) await db.from("fixed_instructions").update({ text_content: json }).eq("id", data.id);
+        else await db.from("fixed_instructions").insert({ category: "report_template", target_key: "global", item_order: 0, text_content: json });
+      }
+    } catch (e) {}
+  }
+
+  // ===== 2) حفظ القالب =====
+  window.saveEditedReport = async function () {
+    const doc = document.getElementById("reportDoc");
+    const pid = window.currentPermitId;
+    if (!doc || !pid) { alert("لا يوجد تصريح محفوظ"); return; }
+
+    const wasEdit = !!window.reportEditMode;
+    if (wasEdit && typeof window.toggleReportEditMode === "function") window.toggleReportEditMode();
+
+    const wrap = document.createElement("div");
+    wrap.innerHTML = window.buildReport(pid);
+    const canonDoc = wrap.firstElementChild;
+    if (!canonDoc) { alert("خطأ في توليد التقرير الأصلي"); if (wasEdit) window.toggleReportEditMode(); return; }
+
+    const ed = doc.cloneNode(true);
+    ed.querySelectorAll(".cwp-col-resizer,.cwp-row-resizer").forEach(h => h.remove());
+    ed.querySelectorAll(".cwp-merge-selected").forEach(c => c.classList.remove("cwp-merge-selected"));
+
+    const data = { v: 3, hidden: [], merges: [], cells: {} };
+    const styleKeys = ["textAlign","direction","fontSize","fontWeight","fontStyle","color","backgroundColor","verticalAlign","whiteSpace"];
+
+    const eTables = Array.from(ed.querySelectorAll("table"));
+    const cTables = Array.from(canonDoc.querySelectorAll("table"));
+
+    eTables.forEach((eT, t) => {
+      const cT = cTables[t]; if (!cT) return;
+      const eRows = Array.from(eT.rows), cRows = Array.from(cT.rows);
+
+      eRows.forEach((eRow, r) => {
+        const cRow = cRows[r]; if (!cRow) return;
+
+        const isHidden = eRow.getAttribute("data-cwp-hidden") === "1" || eRow.style.display === "none";
+        if (isHidden) data.hidden.push(t + "-" + r);
+
+        const rowH = eRow.style.height || "";
+
+        let ei = 0, ci = 0, lc = 0;
+        const eCells = Array.from(eRow.cells);
+        const cCells = Array.from(cRow.cells);
+
+        while (ei < eCells.length && ci < cCells.length) {
+          const ec = eCells[ei], cc = cCells[ci];
+          const eSpan = ec.colSpan || 1, cSpan = cc.colSpan || 1;
+
+          if (eSpan > cSpan) {
+            data.merges.push({ t: t, r: r, lc: lc, span: eSpan });
+            captureCell(ec, cc, t, r, lc, rowH, data, styleKeys);
+            ei += 1; ci += eSpan; lc += eSpan;
+          } else if (eSpan < cSpan) {
+            ei += 1; ci += 1; lc += 1;
+          } else {
+            captureCell(ec, cc, t, r, lc, rowH, data, styleKeys);
+            ei += 1; ci += 1; lc += eSpan;
+          }
+        }
+      });
+    });
+
+    if (!data.hidden.length && !data.merges.length && !Object.keys(data.cells).length) {
+      const old = await getTpl();
+      if (old && ((old.hidden||[]).length || (old.merges||[]).length || Object.keys(old.cells||{}).length)) {
+        if (!confirm("لا توجد تعديلات جديدة. هل تريد حذف القالب الحالي؟")) { if (wasEdit) window.toggleReportEditMode(); return; }
+        await setTpl({ v:3, hidden:[], merges:[], cells:{} });
+        alert("تم حذف القالب العام.");
+      } else {
+        alert("لا توجد تعديلات للحفظ.");
+      }
+      if (wasEdit) window.toggleReportEditMode();
+      return;
+    }
+
+    await setTpl(data);
+    alert("✅ تم حفظ القالب. حذف الصفوف/الدمج/المحاذاة هتتطبق على كل التصاريح تلقائيًا.");
+    if (wasEdit) window.toggleReportEditMode();
+  };
+
+  function captureCell(ec, cc, t, r, lc, rowH, data, styleKeys) {
+    const key = t + "-" + r + "-" + lc;
+    const rec = {};
+
+    if (ec.style.width && ec.style.width !== cc.style.width) rec.w = ec.style.width;
+    if (ec.style.minWidth && ec.style.minWidth !== cc.style.minWidth) rec.minW = ec.style.minWidth;
+    if (ec.style.maxWidth && ec.style.maxWidth !== cc.style.maxWidth) rec.maxW = ec.style.maxWidth;
+    if (rowH && rowH !== (cc.parentElement.style.height || "")) rec.h = rowH;
+
+    const st = {};
+    styleKeys.forEach(k => {
+      const ev = ec.style[k] || "";
+      const cv = cc.style[k] || "";
+      if (ev && ev !== cv) st[k] = ev;
+    });
+    if (Object.keys(st).length) rec.st = st;
+
+    if (!isDyn(ec) && !isDyn(cc)) {
+      const eh = ec.innerHTML.trim();
+      const ch = cc.innerHTML.trim();
+      if (eh !== ch) rec.html = eh;
+    }
+
+    if (Object.keys(rec).length) data.cells[key] = rec;
+  }
+
+  // ===== 3) تطبيق القالب (مع حماية من التكرار) =====
+  window.applyGlobalOverrides = async function () {
+    const doc = document.getElementById("reportDoc"); if (!doc) return;
+    if (doc.dataset.cwpTplApplied === "1") return;
+
+    const data = await getTpl(); if (!data || data.v !== 3) return;
+
+    const tables = Array.from(doc.querySelectorAll("table"));
+
+    (data.hidden || []).forEach(k => {
+      const [t, r] = k.split("-").map(Number);
+      const tb = tables[t]; if (!tb) return;
+      const row = tb.rows[r]; if (row) { row.style.display = "none"; row.setAttribute("data-cwp-hidden", "1"); }
+    });
+
+    (data.merges || []).forEach(m => {
+      const tb = tables[m.t]; if (!tb) return;
+      const row = tb.rows[m.r]; if (!row) return;
+      let lc = 0, target = null;
+      const cells = Array.from(row.cells);
+      for (const cell of cells) {
+        if (lc === m.lc) { target = cell; break; }
+        lc += (cell.colSpan || 1);
+      }
+      if (!target) return;
+      const idx = cells.indexOf(target);
+      for (let i = 0; i < m.span - 1; i++) {
+        const nxt = row.cells[idx + 1]; if (nxt) nxt.remove();
+      }
+      target.colSpan = m.span;
+    });
+
+    Object.keys(data.cells || {}).forEach(key => {
+      const rec = data.cells[key];
+      const [t, r, lck] = key.split("-").map(Number);
+      const tb = tables[t]; if (!tb) return;
+      const row = tb.rows[r]; if (!row) return;
+      let lc = 0, target = null;
+      for (const cell of Array.from(row.cells)) {
+        if (lc === lck) { target = cell; break; }
+        lc += (cell.colSpan || 1);
+      }
+      if (!target) return;
+
+      if (rec.w) target.style.width = rec.w;
+      if (rec.minW) target.style.minWidth = rec.minW;
+      if (rec.maxW) target.style.maxWidth = rec.maxW;
+      if (rec.h) row.style.height = rec.h;
+      if (rec.st) Object.keys(rec.st).forEach(k => { target.style[k] = rec.st[k]; });
+      if (rec.html !== undefined && !isDyn(target)) target.innerHTML = rec.html;
+    });
+
+    doc.dataset.cwpTplApplied = "1";
+
+    // تكبير اللوجو
+    doc.querySelectorAll('img[src="logo.png"]').forEach(img => {
+      img.style.setProperty("height", "42px", "important");
+      img.style.setProperty("max-height", "none", "important");
+    });
+  };
+
+  // ===== 4) حذف القالب =====
+  window.restoreOriginalReport = async function () {
+    if (!confirm("حذف القالب العام واسترجاع التنسيق الافتراضي لكل التصاريح؟")) return;
+    await setTpl({ v: 3, hidden: [], merges: [], cells: {} });
+    const pid = window.currentPermitId;
+    if (pid && typeof window.buildReport === "function") {
+      const el = document.getElementById("printContent");
+      if (el) el.innerHTML = window.buildReport(pid);
+      setTimeout(() => { if (typeof window.applyGlobalOverrides === "function") window.applyGlobalOverrides(); }, 150);
+    }
+    alert("تم حذف القالب العام.");
+  };
+
+  // ===== 5) أدوات التعديل =====
+  function getSelectedCell() {
+    const doc = document.getElementById("reportDoc"); if (!doc) return null;
+    const sel = window.getSelection();
+    if (!sel || !sel.anchorNode) return null;
+    const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+    const cell = node ? node.closest("td, th") : null;
+    return (cell && doc.contains(cell)) ? cell : null;
+  }
+
+  window.cwpDeleteRow = function () {
+    const cell = getSelectedCell(); if (!cell) { alert("اضغط داخل خلية في الصف المطلوب أولاً"); return; }
+    const row = cell.closest("tr"); if (!row) return;
+    if (row.getAttribute("data-cwp-hidden") === "1" || row.style.display === "none") {
+      row.style.display = ""; row.removeAttribute("data-cwp-hidden");
+    } else {
+      row.style.display = "none"; row.setAttribute("data-cwp-hidden", "1");
+    }
+  };
+
+  window.cwpAlign = function (align) {
+    const cell = getSelectedCell(); if (!cell) { alert("اضغط داخل الخلية أولاً"); return; }
+    const sel = window.getSelection();
+    const hasRange = sel && sel.rangeCount > 0 && !sel.isCollapsed;
+    if (hasRange) {
+      try {
+        if (align === "right") document.execCommand("justifyRight");
+        else if (align === "left") document.execCommand("justifyLeft");
+        else document.execCommand("justifyCenter");
+        return;
+      } catch (e) {}
+    }
+    cell.style.textAlign = align;
+  };
+
+  window.cwpDir = function (dir) {
+    const cell = getSelectedCell(); if (!cell) { alert("اضغط داخل الخلية أولاً"); return; }
+    cell.style.direction = dir;
+    cell.style.unicodeBidi = "embed";
+  };
+
+  window.cwpFont = function (delta) {
+    const cell = getSelectedCell(); if (!cell) { alert("اضغط داخل الخلية أولاً"); return; }
+    const cur = parseFloat(window.getComputedStyle(cell).fontSize) || 7;
+    cell.style.fontSize = Math.max(4, Math.min(20, cur + delta)) + "px";
+  };
+
+  // ===== 6) شريط الأدوات =====
+  function ensureToolbar() {
+    const modal = document.getElementById("printModal");
+    if (!modal || modal.classList.contains("hidden")) return;
+
+    const old = document.getElementById("cwpEditToolbar");
+    if (old) old.remove();
+
+    const header = modal.querySelector(".no-print"); if (!header) return;
+
+    const bar = document.createElement("div");
+    bar.id = "cwpEditToolbar";
+    bar.className = "cwp-edit-toolbar no-print";
+    bar.innerHTML = `
+      <span class="font-bold text-amber-900 text-xs">🖊️ تحرير مباشر:</span>
+      <button type="button" id="btnToggleEdit" onclick="window.toggleReportEditMode()" class="bg-amber-600 text-white px-2 py-1 rounded text-xs font-bold">✏️ تشغيل التعديل</button>
+      <button type="button" onclick="window.cwpDeleteRow()" class="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold">🗑️ حذف/إرجاع الصف</button>
+      <button type="button" id="btnMergeSelect" onclick="window.toggleMergeSelectMode && window.toggleMergeSelectMode()" class="bg-sky-600 text-white px-2 py-1 rounded text-xs font-bold">تحديد للدمج</button>
+      <button type="button" onclick="window.mergeSelectedCells && window.mergeSelectedCells()" class="bg-indigo-600 text-white px-2 py-1 rounded text-xs font-bold">🔀 دمج</button>
+      <button type="button" onclick="window.unmergeSelectedCell && window.unmergeSelectedCell()" class="bg-purple-600 text-white px-2 py-1 rounded text-xs font-bold">فك الدمج</button>
+      <button type="button" onclick="window.cwpAlign('right')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">↦ يمين</button>
+      <button type="button" onclick="window.cwpAlign('center')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">↔ وسط</button>
+      <button type="button" onclick="window.cwpAlign('left')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">↤ يسار</button>
+      <button type="button" onclick="window.cwpDir('rtl')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">RTL</button>
+      <button type="button" onclick="window.cwpDir('ltr')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">LTR</button>
+      <button type="button" onclick="window.cwpFont(1)" class="bg-cyan-600 text-white px-2 py-1 rounded text-xs font-bold">A+</button>
+      <button type="button" onclick="window.cwpFont(-1)" class="bg-cyan-600 text-white px-2 py-1 rounded text-xs font-bold">A-</button>
+      <button type="button" onclick="window.saveEditedReport()" class="bg-emerald-600 text-white px-3 py-1 rounded text-xs font-bold">💾 حفظ القالب لكل التصاريح</button>
+      <button type="button" onclick="window.restoreOriginalReport()" class="bg-slate-500 text-white px-3 py-1 rounded text-xs font-bold">↩️ حذف القالب</button>
+      <span class="text-[10px] text-amber-900">لتنسيق جزء من النص: ظلل الكلمات ثم اضغط يمين/وسط/يسار. لحذف صف: ضع المؤشر داخله ثم اضغط حذف/إرجاع الصف.</span>
+    `;
+    header.parentElement.insertBefore(bar, header.nextSibling);
+  }
+
+  const origOpen = window.openPrintView;
+  if (typeof origOpen === "function") {
+    window.openPrintView = function (pid) {
+      window.currentPermitId = pid;
+      // إعادة توليد محتوى التقرير لضمان بداية نظيفة
+      const el = document.getElementById("printContent");
+      if (el && typeof window.buildReport === "function") el.innerHTML = window.buildReport(pid);
+      origOpen.apply(this, arguments);
+      setTimeout(async () => {
+        if (typeof window.applyGlobalOverrides === "function") await window.applyGlobalOverrides();
+        ensureToolbar();
+        document.querySelectorAll('#reportDoc img[src="logo.png"]').forEach(img => {
+          img.style.setProperty("height", "42px", "important");
+          img.style.setProperty("max-height", "none", "important");
+        });
+      }, 250);
+    };
+  }
+
+})();
+</script>
 </body>
 </html>
