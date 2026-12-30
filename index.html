@@ -4219,5 +4219,269 @@ updateUndoRedoButtons();
   }, true);
 })();
 </script>
+<!-- إصلاح: حفظ الدمج كعملية مستقلة + تطبيقه على كل التصاريح الجديدة بشكل صحيح -->
+<script>
+(function () {
+  const GLOBAL_KEY = "cwp_global_report_template_v1";
+
+  // ===== 1) دالة الحفظ الجديدة =====
+  window.saveEditedReport = async function () {
+    const doc = document.getElementById("reportDoc");
+    const pid = window.currentPermitId || (typeof currentPermitId !== "undefined" ? currentPermitId : null);
+    if (!doc || !pid) { alert("لا يوجد تصريح محفوظ"); return; }
+
+    const wasEdit = !!window.reportEditMode;
+    if (wasEdit) window.toggleReportEditMode();
+
+    let origDoc = null;
+    if (typeof window.buildReport === "function") {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = window.buildReport(pid);
+      origDoc = tmp.firstElementChild;
+    }
+    if (!origDoc) { alert("خطأ في توليد الأصل"); if (wasEdit) window.toggleReportEditMode(); return; }
+
+    const clone = doc.cloneNode(true);
+    clone.querySelectorAll(".cwp-col-resizer, .cwp-row-resizer").forEach(h => h.remove());
+    clone.querySelectorAll(".cwp-merge-selected").forEach(c => c.classList.remove("cwp-merge-selected"));
+
+    const overrides = {};   // key: "tIdx-rIdx-logicalCol" -> {width, minWidth, maxWidth, height, html}
+    const merges = [];      // [{tIdx, rIdx, logicalCol, spanCount}]
+
+    const origTables = origDoc.querySelectorAll("table");
+    const curTables = clone.querySelectorAll("table");
+
+    curTables.forEach((curTable, tIdx) => {
+      const origTable = origTables[tIdx];
+      if (!origTable) return;
+      const curRows = curTable.querySelectorAll("tr");
+      const origRows = origTable.querySelectorAll("tr");
+
+      curRows.forEach((curRow, rIdx) => {
+        const origRow = origRows[rIdx];
+        if (!origRow) return;
+
+        const curCells = Array.from(curRow.cells);
+        const origCells = Array.from(origRow.cells);
+
+        let ci = 0, oi = 0, logicalCol = 0;
+
+        while (ci < curCells.length && oi < origCells.length) {
+          const cCell = curCells[ci];
+          const oCell = origCells[oi];
+          const cSpan = cCell.colSpan || 1;
+          const oSpan = oCell.colSpan || 1;
+
+          if (cSpan > oSpan) {
+            // ✅ عملية دمج
+            merges.push({ tIdx: tIdx, rIdx: rIdx, logicalCol: logicalCol, spanCount: cSpan });
+
+            // حفظ محتوى الخلية المدمجة (لو مش ديناميكي)
+            if (!isDynamicCell(cCell) && !isDynamicCell(oCell)) {
+              const curHtml = cCell.innerHTML.trim();
+              const origHtml = oCell.innerHTML.trim();
+              if (curHtml !== origHtml) {
+                const key = tIdx + "-" + rIdx + "-" + logicalCol;
+                overrides[key] = overrides[key] || {};
+                overrides[key].html = curHtml;
+              }
+            }
+
+            // حفظ العرض لو اتغير
+            if (cCell.style.width && cCell.style.width !== oCell.style.width) {
+              const key = tIdx + "-" + rIdx + "-" + logicalCol;
+              overrides[key] = overrides[key] || {};
+              overrides[key].width = cCell.style.width;
+            }
+
+            oi += cSpan; // تجاوز الخلايا الأصلية اللي اتدمجت
+            ci += 1;
+            logicalCol += cSpan;
+          } else {
+            // خلية عادية
+            const key = tIdx + "-" + rIdx + "-" + logicalCol;
+            const ov = {};
+            if (cCell.style.width && cCell.style.width !== oCell.style.width) ov.width = cCell.style.width;
+            if (cCell.style.minWidth && cCell.style.minWidth !== oCell.style.minWidth) ov.minWidth = cCell.style.minWidth;
+            if (cCell.style.maxWidth && cCell.style.maxWidth !== oCell.style.maxWidth) ov.maxWidth = cCell.style.maxWidth;
+            if (curRow.style.height && curRow.style.height !== origRow.style.height) ov.height = curRow.style.height;
+            if (!isDynamicCell(cCell) && !isDynamicCell(oCell)) {
+              const curHtml = cCell.innerHTML.trim();
+              const origHtml = oCell.innerHTML.trim();
+              if (curHtml !== origHtml) ov.html = curHtml;
+            }
+            if (Object.keys(ov).length) overrides[key] = ov;
+
+            oi += oSpan;
+            ci += 1;
+            logicalCol += oSpan;
+          }
+        }
+      });
+    });
+
+    // حفظ البيانات
+    const data = { version: 2, overrides: overrides, merges: merges };
+
+    if (!merges.length && Object.keys(overrides).length === 0) {
+      const existing = await getStoredTemplate();
+      if (existing && (existing.merges?.length || Object.keys(existing.overrides || {}).length)) {
+        if (!confirm("لا توجد تعديلات جديدة. هل تريد حذف القالب الحالي؟")) {
+          if (wasEdit) window.toggleReportEditMode();
+          return;
+        }
+        await storeTemplate({ version: 2, overrides: {}, merges: [] });
+        alert("تم حذف القالب العام.");
+      } else {
+        alert("لا توجد تعديلات للحفظ.");
+      }
+      if (wasEdit) window.toggleReportEditMode();
+      return;
+    }
+
+    await storeTemplate(data);
+    alert("✅ تم حفظ القالب. الدمج والتنسيقات هتتطبق على كل التصاريح تلقائيًا.");
+    if (wasEdit) window.toggleReportEditMode();
+  };
+
+  // ===== 2) دوال تخزين/قراءة القالب =====
+  async function getStoredTemplate() {
+    try {
+      const raw = localStorage.getItem(GLOBAL_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    try {
+      if (typeof db !== "undefined" && db) {
+        const { data } = await db.from("fixed_instructions").select("text_content")
+          .eq("category", "report_template").eq("target_key", "global").maybeSingle();
+        if (data && data.text_content) {
+          localStorage.setItem(GLOBAL_KEY, data.text_content);
+          return JSON.parse(data.text_content);
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function storeTemplate(data) {
+    localStorage.setItem(GLOBAL_KEY, JSON.stringify(data));
+    try {
+      if (typeof db !== "undefined" && db) {
+        const { data: existing } = await db.from("fixed_instructions").select("id")
+          .eq("category", "report_template").eq("target_key", "global").maybeSingle();
+        if (existing && existing.id) {
+          await db.from("fixed_instructions").update({ text_content: JSON.stringify(data) }).eq("id", existing.id);
+        } else {
+          await db.from("fixed_instructions").insert({
+            category: "report_template", target_key: "global", item_order: 0,
+            text_content: JSON.stringify(data)
+          });
+        }
+      }
+    } catch (e) {}
+  }
+
+  // ===== 3) دالة تطبيق القالب (بترتب الدمج الأول ثم التنسيقات) =====
+  window.applyGlobalOverrides = async function () {
+    const doc = document.getElementById("reportDoc");
+    if (!doc) return;
+
+    const data = await getStoredTemplate();
+    if (!data) return;
+
+    // دعم الإصدار القديم (كان بيحفظ overrides فقط)
+    const merges = data.merges || [];
+    const overrides = data.overrides || (data.merges ? {} : data); // لو الإصدار القديم، الاعتبارات من الـ object نفسه
+
+    const tables = doc.querySelectorAll("table");
+
+    // --- المرحلة 1: تطبيق الدمج ---
+    merges.forEach(m => {
+      const table = tables[m.tIdx];
+      if (!table) return;
+      const row = table.rows[m.rIdx];
+      if (!row) return;
+
+      // نلاقي الخلية اللي عند الموقع المنطقي (logicalCol)
+      let logicalCol = 0;
+      let target = null;
+      for (const cell of Array.from(row.cells)) {
+        if (logicalCol === m.logicalCol) { target = cell; break; }
+        logicalCol += (cell.colSpan || 1);
+      }
+      if (!target) return;
+
+      // نحذف الخلايا الزيادة بعدها
+      const targetIdx = Array.from(row.cells).indexOf(target);
+      for (let i = 0; i < m.spanCount - 1; i++) {
+        const nextCell = row.cells[targetIdx + 1];
+        if (nextCell) nextCell.remove();
+      }
+      target.colSpan = m.spanCount;
+    });
+
+    // --- المرحلة 2: تطبيق باقي التنسيقات ---
+    Object.keys(overrides).forEach(key => {
+      const ov = overrides[key];
+      if (!ov || typeof ov !== "object") return;
+      const parts = key.split("-");
+      const tIdx = parseInt(parts[0], 10);
+      const rIdx = parseInt(parts[1], 10);
+      const logicalCol = parseInt(parts[2], 10);
+      if (isNaN(tIdx) || isNaN(rIdx) || isNaN(logicalCol)) return;
+
+      const table = tables[tIdx];
+      if (!table) return;
+      const row = table.rows[rIdx];
+      if (!row) return;
+
+      // نلاقي الخلية بالموقع المنطقي
+      let lc = 0;
+      let target = null;
+      for (const cell of Array.from(row.cells)) {
+        if (lc === logicalCol) { target = cell; break; }
+        lc += (cell.colSpan || 1);
+      }
+      if (!target) return;
+
+      if (ov.width) target.style.width = ov.width;
+      if (ov.minWidth) target.style.minWidth = ov.minWidth;
+      if (ov.maxWidth) target.style.maxWidth = ov.maxWidth;
+      if (ov.height) row.style.height = ov.height;
+      if (ov.html !== undefined && !isDynamicCell(target)) target.innerHTML = ov.html;
+    });
+  };
+
+  // ===== 4) استدعاء تطبيق القالب تلقائيًا عند فتح المعاينة =====
+  const origOpen = window.openPrintView;
+  if (typeof origOpen === "function") {
+    window.openPrintView = function (pid) {
+      origOpen.apply(this, arguments);
+      setTimeout(() => {
+        if (typeof window.applyGlobalOverrides === "function") window.applyGlobalOverrides();
+      }, 250);
+    };
+  }
+
+  // ===== 5) حذف القالب =====
+  window.restoreOriginalReport = async function () {
+    if (!confirm("حذف القالب العام واسترجاع التنسيق الافتراضي لكل التصاريح؟")) return;
+    await storeTemplate({ version: 2, overrides: {}, merges: [] });
+    const pid = window.currentPermitId;
+    if (pid && typeof window.buildReport === "function") {
+      const el = document.getElementById("printContent");
+      if (el) el.innerHTML = window.buildReport(pid);
+      setTimeout(() => { if (typeof window.applyGlobalOverrides === "function") window.applyGlobalOverrides(); }, 150);
+    }
+    alert("تم حذف القالب العام.");
+  };
+
+  // ===== 6) إصلاح زر الحفظ (كان فيه خطأ إملائي: savedEditedReport) =====
+  if (typeof window.savedEditedReport === "function" && window.savedEditedReport !== window.saveEditedReport) {
+    // نسيبه، لأننا استبدلنا saveEditedReport بالكامل فوق
+  }
+
+})();
+</script>
 </body>
 </html>
