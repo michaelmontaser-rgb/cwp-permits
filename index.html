@@ -6840,5 +6840,100 @@ updateUndoRedoButtons();
 
 })();
 </script>
+<!-- إصلاح 3 نقاط: إخفاء أدوات التعديل + منع التعديل بدون صلاحية + إزالة "بنيابة" من التقرير -->
+<script>
+(function () {
+
+  // 1) إخفاء/إظهار شريط أدوات التعديل كله (مع أزرار المعاينة)
+  window.toggleToolsVisibility = function (show) {
+    const modal = document.getElementById("printModal");
+    if (!modal) return;
+    const header = modal.querySelector(".no-print");
+    const bar = document.getElementById("cwpEditToolbar");
+    const fl = document.getElementById("cwpShowToolsFloat");
+
+    if (show) {
+      if (header) header.classList.remove("hidden");
+      if (bar) bar.classList.remove("hidden");
+      if (fl) fl.classList.add("hidden");
+    } else {
+      if (header) header.classList.add("hidden");
+      if (bar) bar.classList.add("hidden");
+      if (fl) fl.classList.remove("hidden");
+    }
+  };
+
+  // 2) منع فتح نافذة التعديل (إنشاء/تعديل تصريح) بدون صلاحية تعديل
+  function hasEditPerm() {
+    if (!currentUser) return false;
+    if (currentUser.role === "safety_engineer" || currentUser.role === "admin") return true;
+    const perms = currentUser.permissions || {};
+    return !!perms.edit;
+  }
+
+  const origShowCreate = window.showCreateModal;
+  if (typeof origShowCreate === "function") {
+    window.showCreateModal = function () {
+      if (!hasEditPerm()) { alert("غير مسموح: لا تملك صلاحية إنشاء/تعديل التصريح"); return; }
+      return origShowCreate.apply(this, arguments);
+    };
+  }
+
+  const origOpenEdit = window.openEditPermit;
+  if (typeof origOpenEdit === "function") {
+    window.openEditPermit = function (pid) {
+      if (!hasEditPerm()) { alert("غير مسموح: لا تملك صلاحية تعديل التصريح"); return; }
+      return origOpenEdit.apply(this, arguments);
+    };
+  }
+
+  // 3) إزالة "(بنيابة ...)" من النص قبل طباعة/تصدير التقرير فقط
+  function stripProxyNames(root) {
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(node => {
+      const txt = node.nodeValue || "";
+      if (txt.includes("(بنيابة")) {
+        node.nodeValue = txt.replace(/\s*\(بنيابة[^)]*\)/g, "").trim();
+      }
+    });
+  }
+
+  // تغليف دوال التصدير/المعاينة
+  const origDownloadPDF = window.downloadPDF;
+  if (typeof origDownloadPDF === "function") {
+    window.downloadPDF = function () {
+      const doc = document.getElementById("reportDoc");
+      if (doc) stripProxyNames(doc);
+      return origDownloadPDF.apply(this, arguments);
+    };
+  }
+
+  const origDownloadWord = window.downloadWord;
+  if (typeof origDownloadWord === "function") {
+    window.downloadWord = function () {
+      const doc = document.getElementById("reportDoc");
+      if (doc) stripProxyNames(doc);
+      return origDownloadWord.apply(this, arguments);
+    };
+  }
+
+  // عند فتح المعاينة، نظهر النسخة بدون "بنيابة" داخل المعاينة فقط
+  // مع الاحتفاظ بالأصل في الشاشة الرئيسية
+  const origOpenPrint = window.openPrintView;
+  if (typeof origOpenPrint === "function") {
+    window.openPrintView = function (pid) {
+      origOpenPrint.apply(this, arguments);
+      setTimeout(() => {
+        const doc = document.getElementById("reportDoc");
+        if (doc) stripProxyNames(doc);
+      }, 250);
+    };
+  }
+
+})();
+</script>
 </body>
 </html>
