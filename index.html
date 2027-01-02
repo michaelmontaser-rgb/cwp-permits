@@ -7094,5 +7094,217 @@ updateUndoRedoButtons();
 
 })();
 </script>
+<!-- طلبات تعديل وحذف الموظفين: لا تطبق إلا بموافقة السلامة/الأدمن -->
+<script>
+(function () {
+  const $id = id => document.getElementById(id);
+  const isTop = u => !!(u && (u.role === "safety_engineer" || u.role === "admin"));
+
+  // تعديل دالة حفظ الموظف
+  const origSaveUser = window.saveUser;
+  window.saveUser = async function () {
+    // لو إنشاء جديد: عادي (مع توليد باسورد)
+    if (!window.editingUserId) {
+      if (typeof origSaveUser === "function") return origSaveUser.apply(this, arguments);
+      return;
+    }
+
+    // لو تعديل موظف موجود وليس صاحب صلاحية كاملة: إرسال طلب
+    if (!isTop(currentUser)) {
+      try {
+        const target = (typeof profilesList !== "undefined" ? profilesList : []).find(u => Number(u.id) === Number(window.editingUserId));
+        if (!target) { alert("الموظف غير موجود"); return; }
+
+        const payload = {
+          full_name: ($id("uNameAr").value.trim() || $id("uNameEn").value.trim()) || target.full_name,
+          full_name_ar: $id("uNameAr").value.trim(),
+          full_name_en: $id("uNameEn").value.trim(),
+          username: $id("uUser").value.trim() || target.username,
+          role: $id("uRole").value,
+          team: $id("uTeam").value,
+          work_area: (typeof LOC_TEAMS !== "undefined" && LOC_TEAMS.includes($id("uTeam").value)) ? $id("uTeam").value : "",
+          barcode_id: $id("uBarcode").value.trim() || target.barcode_id,
+          password: $id("uPass").value.trim() || undefined
+        };
+
+        const { error } = await db.from("password_change_requests").insert([{
+          target_user_id: target.id,
+          target_username: payload.username,
+          requested_new_password: payload.password || null,
+          requested_by_id: currentUser.id,
+          requested_by_name: currentUser.full_name_ar || currentUser.full_name || currentUser.username,
+          status: "pending",
+          request_type: "edit",
+          payload: payload
+        }]);
+        if (error) throw error;
+
+        if (typeof logAction === "function") logAction("REQUEST_EDIT_EMPLOYEE", target.username);
+        alert("تم إرسال طلب تعديل بيانات الموظف لمهندس السلامة / الأدمن للموافقة.");
+      } catch (e) { alert("خطأ في إرسال الطلب: " + e.message); }
+      return;
+    }
+
+    // لو صاحب صلاحية كاملة: تعديل مباشر
+    if (typeof origSaveUser === "function") return origSaveUser.apply(this, arguments);
+  };
+
+  // تعديل دالة حذف الموظف
+  const origDelUser = window.delUser;
+  window.delUser = async function (id) {
+    if (isTop(currentUser)) {
+      if (typeof origDelUser === "function") return origDelUser.apply(this, arguments);
+      return;
+    }
+    try {
+      const target = (typeof profilesList !== "undefined" ? profilesList : []).find(u => Number(u.id) === Number(id));
+      if (!target) return;
+      if (!confirm("إرسال طلب حذف الموظف: " + (target.full_name_ar || target.full_name) + " للموافقة؟")) return;
+
+      const { error } = await db.from("password_change_requests").insert([{
+        target_user_id: target.id,
+        target_username: target.username,
+        requested_by_id: currentUser.id,
+        requested_by_name: currentUser.full_name_ar || currentUser.full_name || currentUser.username,
+        status: "pending",
+        request_type: "delete",
+        payload: { id: target.id, username: target.username, full_name: target.full_name_ar || target.full_name }
+      }]);
+      if (error) throw error;
+      if (typeof logAction === "function") logAction("REQUEST_DELETE_EMPLOYEE", target.username);
+      alert("تم إرسال طلب حذف الموظف لمهندس السلامة / الأدمن للموافقة.");
+    } catch (e) { alert("خطأ: " + e.message); }
+  };
+
+  // عرض الطلبات (باسورد / تعديل / حذف)
+  window.openPassRequests = async function () {
+    if (!isTop(currentUser)) { alert("غير مسموح"); return; }
+
+    if (!$id("passReqModal")) {
+      const m = document.createElement("div");
+      m.id = "passReqModal";
+      m.className = "fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-[70] overflow-y-auto";
+      m.innerHTML = `<div class="bg-white rounded-xl p-5 w-full max-w-3xl space-y-3 my-6 text-xs">
+        <div class="flex justify-between items-center">
+          <h3 class="font-bold text-lg text-rose-700">طلبات الموظفين (باسورد / تعديل / حذف)</h3>
+          <button type="button" onclick="safeShow('passReqModal', false)" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button>
+        </div>
+        <div id="passReqList" class="space-y-2 max-h-[70vh] overflow-y-auto"></div>
+      </div>`;
+      document.body.appendChild(m);
+    }
+
+    const { data } = await db.from("password_change_requests").select("*").order("created_at", { ascending: false }).limit(200);
+    const box = $id("passReqList"); box.innerHTML = "";
+    const pending = (data || []).filter(r => r.status === "pending");
+    if (!pending.length) {
+      box.innerHTML = `<div class="text-slate-500 p-3 text-center">لا توجد طلبات معلقة.</div>`;
+      safeShow("passReqModal", true); return;
+    }
+
+    pending.forEach(r => {
+      const type = r.request_type || "password";
+      const typeLabel = type === "password" ? "تغيير باسورد" : (type === "edit" ? "تعديل بيانات موظف" : "حذف موظف");
+      let details = "";
+      if (type === "password") {
+        details = `<div class="text-[11px] text-emerald-700">الباسورد الجديد: <b>${r.requested_new_password || ""}</b></div>`;
+      } else if (type === "edit") {
+        const pl = r.payload || {};
+        details = `<div class="text-[11px] text-slate-700">
+          الاسم: ${pl.full_name || ""} | اليوزر: ${pl.username || ""} | الدور: ${pl.role || ""} | الفريق: ${pl.team || ""}
+          ${pl.password ? `<br>باسورد جديد: <b>${pl.password}</b>` : ""}
+        </div>`;
+      } else {
+        const pl = r.payload || {};
+        details = `<div class="text-[11px] text-red-700">المطلوب حذف الموظف: <b>${pl.full_name || r.target_username}</b></div>`;
+      }
+
+      box.innerHTML += `<div class="border rounded p-3 flex flex-wrap justify-between items-center gap-2">
+        <div>
+          <div><b>النوع:</b> ${typeLabel} — <b>الموظف:</b> ${r.target_username}</div>
+          <div class="text-[11px] text-slate-500">طالب التغيير: ${r.requested_by_name || ""} — ${new Date(r.created_at).toLocaleString("en-GB")}</div>
+          ${details}
+        </div>
+        <div class="flex gap-2">
+          <button type="button" onclick="approvePassReq(${r.id})" class="bg-emerald-600 text-white px-3 py-1 rounded font-bold">موافقة</button>
+          <button type="button" onclick="rejectPassReq(${r.id})" class="bg-red-600 text-white px-3 py-1 rounded font-bold">رفض</button>
+        </div>
+      </div>`;
+    });
+    safeShow("passReqModal", true);
+  };
+
+  // الموافقة: تنفذ العملية حسب نوع الطلب
+  window.approvePassReq = async function (id) {
+    if (!isTop(currentUser)) { alert("غير مسموح"); return; }
+    const { data } = await db.from("password_change_requests").select("*").eq("id", id).limit(1);
+    const req = data && data[0]; if (!req) return;
+    const type = req.request_type || "password";
+
+    try {
+      if (type === "password") {
+        const { error } = await db.from("profiles").update({
+          password: req.requested_new_password,
+          generated_password: req.requested_new_password
+        }).eq("id", req.target_user_id);
+        if (error) throw error;
+      } else if (type === "edit") {
+        const pl = req.payload || {};
+        const upd = {
+          full_name: pl.full_name,
+          full_name_ar: pl.full_name_ar,
+          full_name_en: pl.full_name_en,
+          username: pl.username,
+          role: pl.role,
+          team: pl.team,
+          work_area: pl.work_area,
+          barcode_id: pl.barcode_id
+        };
+        if (pl.password) { upd.password = pl.password; upd.generated_password = pl.password; }
+        const { error } = await db.from("profiles").update(upd).eq("id", req.target_user_id);
+        if (error) throw error;
+      } else if (type === "delete") {
+        const numId = Number(req.target_user_id);
+        await db.from("permit_workers").update({ worker_id: null }).eq("worker_id", numId);
+        await db.from("permit_approvals").update({ approver_id: null }).eq("approver_id", numId);
+        await db.from("permit_closures").update({ approver_id: null }).eq("approver_id", numId);
+        await db.from("permits").update({ created_by: null }).eq("created_by", numId);
+        await db.from("permits").update({ exit_signed_by: null }).eq("exit_signed_by", numId);
+        await db.from("permits").update({ assigned_mech_eng_id: null }).eq("assigned_mech_eng_id", numId);
+        await db.from("permits").update({ assigned_elec_eng_id: null }).eq("assigned_elec_eng_id", numId);
+        await db.from("permits").update({ assigned_mech_sup_id: null }).eq("assigned_mech_sup_id", numId);
+        await db.from("permits").update({ assigned_elec_sup_id: null }).eq("assigned_elec_sup_id", numId);
+        const { error } = await db.from("profiles").delete().eq("id", numId);
+        if (error) throw error;
+      }
+
+      await db.from("password_change_requests").update({
+        status: "approved",
+        reviewed_by_name: currentUser.full_name_ar || currentUser.full_name || currentUser.username,
+        reviewed_at: new Date().toISOString()
+      }).eq("id", id);
+
+      if (typeof logAction === "function") logAction("APPROVE_REQUEST_" + type.toUpperCase(), req.target_username);
+      alert("تمت الموافقة وتنفيذ الطلب.");
+      if (typeof refreshData === "function") await refreshData();
+      if (typeof renderUsersTable === "function") renderUsersTable();
+      window.openPassRequests();
+    } catch (e) { alert("خطأ في تنفيذ الطلب: " + e.message); }
+  };
+
+  // رفض الطلب
+  window.rejectPassReq = async function (id) {
+    if (!isTop(currentUser)) { alert("غير مسموح"); return; }
+    await db.from("password_change_requests").update({
+      status: "rejected",
+      reviewed_by_name: currentUser.full_name_ar || currentUser.full_name || currentUser.username,
+      reviewed_at: new Date().toISOString()
+    }).eq("id", id);
+    if (typeof logAction === "function") logAction("REJECT_REQUEST", "id " + id);
+    window.openPassRequests();
+  };
+
+})();
+</script>
 </body>
 </html>
