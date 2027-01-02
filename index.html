@@ -4836,5 +4836,696 @@ updateUndoRedoButtons();
 
 })();
 </script>
+<!-- ترقية شاملة: إمضاء أفضل + أدوات للمسؤولين فقط + توقيع بالنيابة + تعديل مستخدمين + صلاحيات + سجل عمليات + QR دخول مباشر -->
+<script>
+(function () {
+
+  const $id = id => document.getElementById(id);
+  const isMgr = u => u && (u.role === "safety_engineer" || u.role === "admin");
+  const isTech = u => u && u.role === "technician";
+  const isEngSup = u => u && ["mechanical_engineer","electrical_engineer","mechanical_supervisor","electrical_supervisor"].includes(u.role);
+  const ALL_KEYS = ["view","edit","add_workers","download","add_employees","edit_employees","view_passwords","edit_passwords","view_audit","edit_audit"];
+
+  function permsOf(u) {
+    if (!u) return {};
+    if (isMgr(u)) { const o = {}; ALL_KEYS.forEach(k => o[k] = 1); return o; }
+    const base = {};
+    if (isTech(u)) base.view = 1;
+    if (isEngSup(u)) { base.view = 1; base.add_workers = 1; base.download = 1; }
+    return Object.assign(base, u.permissions || {});
+  }
+  function can(k) { return !!permsOf(currentUser)[k]; }
+
+  // ===== 1) تحسين قص الإمضاء: عزل خلفية أقوى + إصلاح الاتجاه الرأسي =====
+  window.startCrop = function (cb) {
+    pendingAction = cb;
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = "image/*";
+    inp.onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        if (typeof createImageBitmap === "function") {
+          const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+          cropperImage = bmp; cropRect = { x: .2, y: .2, w: .6, h: .6 };
+          drawCrop(); safeShow("cropModal", true);
+          return;
+        }
+      } catch (err) {}
+      const rd = new FileReader();
+      rd.onload = ev => {
+        const img = new Image();
+        img.onload = () => { cropperImage = img; cropRect = { x: .2, y: .2, w: .6, h: .6 }; drawCrop(); safeShow("cropModal", true); };
+        img.src = ev.target.result;
+      };
+      rd.readAsDataURL(f);
+    };
+    inp.click();
+  };
+
+  window.confirmCrop = async function () {
+    if (!cropperImage) return;
+    const W = cropperImage.width, H = cropperImage.height;
+    const sx = Math.round(cropRect.x * W), sy = Math.round(cropRect.y * H);
+    const sw = Math.max(1, Math.round(cropRect.w * W)), sh = Math.max(1, Math.round(cropRect.h * H));
+    const cw = Math.max(120, Math.min(800, sw));
+    const scale = cw / sw;
+    const ch = Math.max(60, Math.round(sh * scale));
+    const cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(cropperImage, sx, sy, sw, sh, 0, 0, cw, ch);
+    const img = ctx.getImageData(0, 0, cw, ch), d = img.data;
+    const total = cw * ch;
+    const hist = new Uint32Array(256); const lum = new Uint8Array(total);
+    for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+      const l = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      lum[p] = l; hist[l]++;
+    }
+    const pct = r => { const t = Math.floor(total * r); let a = 0; for (let l = 0; l < 256; l++) { a += hist[l]; if (a >= t) return l; } return 255; };
+    const dark = pct(0.02), paper = pct(0.90);
+    if (paper - dark < 30) { alert("الإضاءة ضعيفة أو الورقة غير واضحة. صوّر على ورقة بيضاء بإضاءة جيدة."); return; }
+    let inkCut = dark + (paper - dark) * 0.35;
+    let bgCut = Math.max(inkCut + 25, paper - (paper - dark) * 0.10);
+    inkCut = Math.min(inkCut, 190);
+
+    for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+      const l = lum[p];
+      let a;
+      if (l <= inkCut) a = 255;
+      else if (l >= bgCut) a = 0;
+      else a = Math.round(255 * (bgCut - l) / Math.max(1, bgCut - inkCut));
+      if (a > 0) { d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = a; }
+      else d[i + 3] = 0;
+    }
+    // إزالة النقاط المنعزلة
+    const alpha = new Uint8Array(total);
+    for (let p = 0; p < total; p++) alpha[p] = d[p * 4 + 3];
+    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+      const p = y * cw + x;
+      if (alpha[p] > 0) {
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          if (alpha[(y + dy) * cw + (x + dx)] > 60) n++;
+        }
+        if (n <= 1) d[p * 4 + 3] = 0;
+      }
+    }
+    let inkCount = 0, minX = cw, maxX = 0, minY = ch, maxY = 0;
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const p = y * cw + x;
+      if (d[p * 4 + 3] > 60) { inkCount++; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+    }
+    const ratio = inkCount / total;
+    if (inkCount < 40 || ratio < 0.0012) { alert("الإمضاء صغير/غير واضح. قرّب الكاميرا أو كبّر الإمضاء داخل المربع."); return; }
+    if (ratio > 0.85) { alert("الصورة داكنة/فيها ظل قوي. صوّر على ورقة بيضاء."); return; }
+    ctx.putImageData(img, 0, 0);
+    const pad = Math.max(4, Math.round(Math.max(maxX - minX, maxY - minY) * 0.06));
+    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+    maxX = Math.min(cw - 1, maxX + pad); maxY = Math.min(ch - 1, maxY + pad);
+    const tw = maxX - minX + 1, th = maxY - minY + 1;
+    let fin = document.createElement("canvas"); fin.width = tw; fin.height = th;
+    fin.getContext("2d").drawImage(cv, minX, minY, tw, th, 0, 0, tw, th);
+
+    // إصلاح الاتجاه: لو الإمضاء طالع بالطول، ندوّره عرضي
+    if (th > tw * 1.15) {
+      const rot = document.createElement("canvas"); rot.width = th; rot.height = tw;
+      const rctx = rot.getContext("2d");
+      rctx.translate(rot.width / 2, rot.height / 2);
+      rctx.rotate(Math.PI / 2);
+      rctx.drawImage(fin, -tw / 2, -th / 2);
+      fin = rot;
+    }
+    // تصغير لو أكبر من 800 بكسل
+    if (fin.width > 800) {
+      const s = 800 / fin.width;
+      const c2 = document.createElement("canvas");
+      c2.width = 800; c2.height = Math.round(fin.height * s);
+      c2.getContext("2d").drawImage(fin, 0, 0, c2.width, c2.height);
+      fin = c2;
+    }
+    fin.toBlob(async blob => {
+      closeCrop();
+      if (pendingAction) await pendingAction(blob);
+    }, "image/png");
+  };
+
+  // ===== 2) طلب التوقيع بالنيابة =====
+  window.requestProxySign = async function (workerId, kind) {
+    const w = workers.find(x => Number(x.id) === Number(workerId));
+    if (!w) return;
+    const note = prompt("اكتب ملاحظة (اختياري):", "") || "";
+    await db.from("permit_workers").update({
+      proxy_requested: true, proxy_request_note: note, proxy_requested_at: new Date().toISOString()
+    }).eq("id", workerId);
+    logAction("PROXY_REQUEST", `${w.worker_name} (${kind}) - ${note}`);
+    await refreshData();
+    alert("تم إرسال الطلب للمهندسين والمشرفين والسلامة.");
+  };
+
+  window.proxySignWorker = async function (workerId, isExit) {
+    if (!(isMgr(currentUser) || isEngSup(currentUser))) { alert("غير مسموح"); return; }
+    const w = workers.find(x => Number(x.id) === Number(workerId));
+    if (!w) return;
+    if (!confirm(`إمضاء بالنيابة عن: ${w.worker_name}\nسيتم تسجيل أن التوقيع تم بالنيابة بواسطتك.`)) return;
+    startCrop(async blob => {
+      try {
+        const url = await uploadSig(blob);
+        const patch = { proxy_requested: false, proxy_request_note: null, proxy_requested_at: null };
+        if (isExit) {
+          patch.exit_signature_url = url;
+          patch.exit_signed_at = new Date().toISOString();
+          patch.exit_signed_by_name = w.worker_name + " (بنيابة " + currentUser.full_name + ")";
+        } else {
+          patch.signature_url = url;
+          patch.accepted_at = new Date().toISOString();
+          patch.safety_conditions_accepted = true;
+        }
+        await db.from("permit_workers").update(patch).eq("id", workerId);
+        logAction("PROXY_SIGN", `${w.worker_name} by ${currentUser.full_name} (${isExit ? "exit" : "entry"})`);
+        await refreshData();
+        alert("تم الإمضاء بالنيابة بنجاح");
+      } catch (e) { alert("خطأ: " + e.message); }
+    });
+  };
+
+  // ===== 3) عرض التصاريح بالصلاحيات =====
+  window.renderPermits = function () {
+    const box = $id("permitsList"); if (!box || !currentUser) return;
+    box.innerHTML = "";
+    const list = getVisiblePermits();
+    if (!list.length) {
+      box.innerHTML = `<div class="bg-white p-6 rounded-xl text-center text-slate-500">لا توجد تصاريح متاحة لك حالياً</div>`;
+      applyPermVisibility(); return;
+    }
+    const tech = isTech(currentUser), mgr = isMgr(currentUser);
+
+    list.forEach(p => {
+      const st = getClosureState(p);
+      const canInit = canInitialAct(p);
+      const myTech = tech ? st.pw.find(w => Number(w.worker_id) === Number(currentUser.id)) : null;
+      const iso = p.isolation_data || {};
+      const isoResp = iso.responsible_role || "mechanical_engineer";
+      const isoName = iso.isolated_by_name || iso.isolated_by || "";
+      const canIso = !iso.isolated_signature_url && (currentUser.role === isoResp || mgr);
+      const canAssign = can("add_workers") && p.status !== "closed";
+      const canTechEntry = tech && p.status === "active" && myTech && !myTech.signature_url;
+      const canTechExit = tech && (p.status === "active" || p.status === "pending_closure") && myTech && myTech.signature_url && !myTech.exit_signature_url;
+
+      let lockMsg = "", canExitOther = false;
+      if (!tech && (p.status === "active" || p.status === "pending_closure")) {
+        if (currentUser.role === "mechanical_supervisor" || currentUser.role === "electrical_supervisor") {
+          if (st.supsDone.some(a => a.role_required === currentUser.role)) lockMsg = "تم توقيع خروجك بالفعل.";
+          else if (st.techsPending.length > 0) lockMsg = "مقفول: باقي خروج الفنيين: " + st.techsPending.map(w => w.worker_name).join(" ، ");
+          else canExitOther = true;
+        } else if (currentUser.role === "mechanical_engineer" || currentUser.role === "electrical_engineer") {
+          if (st.engsDone.some(a => a.role_required === currentUser.role)) lockMsg = "تم توقيع خروجك بالفعل.";
+          else if (st.techsPending.length > 0) lockMsg = "مقفول: بانتظار خروج الفنيين: " + st.techsPending.map(w => w.worker_name).join(" ، ");
+          else if (st.supsPending.length > 0) lockMsg = "مقفول: بانتظار توقيع المشرفين: " + st.supsPending.map(r => ROLE_ABBR[r]).join(" ، ");
+          else canExitOther = true;
+        }
+      }
+
+      const pendingReq = st.pw.filter(w => w.proxy_requested && ((!w.signature_url) || (w.signature_url && !w.exit_signature_url)));
+      const mechCount = st.pw.filter(w => w.team === "mechanical").length;
+      const elecCount = st.pw.filter(w => w.team === "electrical").length;
+
+      const div = document.createElement("div");
+      div.className = "bg-white p-4 rounded-xl shadow space-y-2 border-r-4 border-emerald-600";
+      div.innerHTML = `
+        <div class="flex flex-wrap justify-between items-start gap-2">
+          <div><h3 class="font-bold text-lg">${p.permit_no} - ${p.location || ""} ${p.train_no ? "| قطار: " + p.train_no : ""}</h3><p class="text-sm text-slate-600">${p.work_description || ""}</p></div>
+          <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">${STATUS_NAMES[p.status] || p.status}</span>
+        </div>
+        ${!tech ? `<div class="text-xs bg-indigo-50 border border-indigo-200 text-indigo-900 p-1.5 rounded"><b>الفنيون:</b> إجمالي (${st.pw.length}) | ميكانيكا (${mechCount}) | كهرباء (${elecCount})</div>` : ""}
+        <div class="text-xs bg-slate-50 p-2 rounded border space-y-1">
+          <div><b>عزل الطاقة:</b> المسؤول: ${ROLE_ABBR[isoResp] || isoResp} | ${iso.isolated_signature_url ? `<span class="text-green-700 font-bold">ممضى بواسطة ${isoName}</span>` : `<span class="text-red-700 font-bold">بانتظار الإمضاء</span>`}</div>
+          ${!tech ? `<div><b>إمضاءات الفنيين:</b> فتح (${st.pw.filter(w => w.signature_url).length}/${st.pw.length}) | خروج (${st.techsDone.length}/${st.pw.length})</div>` : ""}
+        </div>
+        ${pendingReq.length ? `<div class="bg-amber-50 border border-amber-300 text-amber-900 text-xs p-2 rounded">
+          <b>طلبات توقيع بالنيابة:</b> ${pendingReq.map(w => `<div class="flex justify-between items-center mt-1">
+            <span>${w.worker_name} ${w.proxy_request_note ? "(" + w.proxy_request_note + ")" : ""}</span>
+            ${(mgr || isEngSup(currentUser)) ? `<button type="button" onclick="proxySignWorker(${w.id}, ${w.signature_url ? "true" : "false"})" class="bg-purple-600 text-white px-2 py-1 rounded text-xs font-bold">إمضاء بالنيابة</button>` : ""}
+          </div>`).join("")}
+        </div>` : ""}
+        ${mgr && p.internal_notes ? `<div class="bg-yellow-50 border border-yellow-300 p-2 rounded text-xs text-yellow-900"><b>ملاحظة داخلية:</b> ${p.internal_notes}</div>` : ""}
+        ${lockMsg ? `<div class="bg-red-50 border border-red-300 text-red-800 text-xs p-2 rounded"><b>سبب القفل:</b> ${lockMsg}</div>` : ""}
+        <div class="flex flex-wrap gap-2 pt-2">
+          ${canInit ? `<button type="button" onclick="openApprove(${p.id})" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm font-bold">موافقة وإمضاء</button>` : ""}
+          ${canIso ? `<button type="button" onclick="signIsolation(${p.id})" class="bg-teal-600 text-white px-3 py-1.5 rounded text-sm font-bold">إمضاء عزل الطاقة</button>` : ""}
+          ${canAssign ? `<button type="button" onclick="openAssignTech(${p.id})" class="bg-sky-600 text-white px-3 py-1.5 rounded text-sm font-bold">➕ تحديد الفنيين</button>` : ""}
+          ${canTechEntry ? `<button type="button" onclick="signTechEntry(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-bold">إمضاء تعليمات الفتح</button>` : ""}
+          ${canTechExit ? `<button type="button" onclick="signExit(${p.id})" class="bg-orange-700 text-white px-3 py-1.5 rounded text-sm font-bold">إمضاء القفل والخروج</button>` : ""}
+          ${canExitOther ? `<button type="button" onclick="signExit(${p.id})" class="bg-amber-600 text-white px-3 py-1.5 rounded text-sm font-bold">إمضاء خروج ${ROLE_ABBR[currentUser.role] || ""}</button>` : ""}
+          ${tech && myTech && !myTech.proxy_requested && ((canTechEntry) || (canTechExit)) ? `<button type="button" onclick="requestProxySign(${myTech.id}, '${canTechEntry ? "entry" : "exit"}')" class="bg-fuchsia-600 text-white px-3 py-1.5 rounded text-sm font-bold">🖊️ لا أستطيع الإمضاء – طلب توقيع بالنيابة</button>` : ""}
+          ${can("edit") ? `<button type="button" onclick="openEditPermit(${p.id})" class="bg-indigo-600 text-white px-3 py-1.5 rounded text-sm font-bold">تعديل التصريح</button>` : ""}
+          ${mgr ? `<button type="button" onclick="openProxySign(${p.id})" class="bg-purple-600 text-white px-3 py-1.5 rounded text-sm font-bold">توقيع بالنيابة / إغلاق السلامة</button>` : ""}
+          <button type="button" onclick="openPrintView(${p.id})" class="bg-slate-700 text-white px-3 py-1.5 rounded text-sm">${tech ? "👁️ معاينة (قراءة فقط)" : "معاينة وتصدير PDF / Word"}</button>
+          ${can("edit") ? `<button type="button" onclick="deletePermit(${p.id})" class="bg-red-600 text-white px-3 py-1.5 rounded text-sm">حذف</button>` : ""}
+        </div>`;
+      box.appendChild(div);
+    });
+    applyPermVisibility();
+  };
+
+  // ===== 4) أزرار الهيدر حسب الصلاحيات + زر سجل العمليات =====
+  function ensureAuditButton(show) {
+    const headerBox = document.querySelector("#appScreen header .flex.flex-wrap.gap-1\\.5");
+    if (!headerBox) return;
+    let btn = $id("btnAudit");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.id = "btnAudit";
+      btn.type = "button";
+      btn.className = "bg-slate-600 px-3 py-1.5 rounded";
+      btn.textContent = "سجل العمليات";
+      btn.onclick = openAuditModal;
+      headerBox.appendChild(btn);
+    }
+    btn.classList.toggle("hidden", !show);
+  }
+
+  function applyPermVisibility() {
+    if (!currentUser) return;
+    const set = (id, v) => { const el = $id(id); if (el) el.classList.toggle("hidden", !v); };
+    set("btnCreatePermit", can("edit"));
+    set("btnManageUsers", can("add_employees") || can("edit_employees") || can("view_passwords") || can("edit_passwords"));
+    set("btnManageFixed", can("edit"));
+    set("btnManageExcel", can("view_passwords") || can("edit_employees") || can("download"));
+    ensureAuditButton(can("view_audit"));
+  }
+
+  // حماية الدوال الأساسية
+  function guard(name, perm) {
+    const orig = window[name];
+    if (typeof orig !== "function") return;
+    window[name] = function () {
+      if (!can(perm)) { alert("غير مسموح بذلك الإجراء"); return; }
+      return orig.apply(this, arguments);
+    };
+  }
+  guard("openEditPermit", "edit");
+  guard("deletePermit", "edit");
+  guard("openAssignTech", "add_workers");
+
+  const _saveAssigned = window.saveAssignedTech;
+  window.saveAssignedTech = async function () {
+    if (!can("add_workers")) { alert("غير مسموح"); return; }
+    await _saveAssigned.apply(this, arguments);
+    try {
+      const { data: pws } = await db.from("permit_workers").select("worker_name").eq("permit_id", assignPid);
+      logAction("ASSIGN_WORKERS", `permit#${assignPid}: ${(pws || []).map(x => x.worker_name).join(", ")}`);
+    } catch (e) {}
+  };
+
+  // ===== 5) المعاينة: أدوات للمسؤولين فقط + قراءة فقط للفني =====
+  function techWatermark() {
+    const content = $id("printContent"); if (!content) return;
+    let wm = content.querySelector(".tech-watermark-layer");
+    if (wm) wm.remove();
+    wm = document.createElement("div");
+    wm.className = "tech-watermark-layer";
+    wm.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:50;overflow:hidden;opacity:.12;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;";
+    const name = currentUser.full_name_ar || currentUser.full_name || currentUser.username || "";
+    wm.innerHTML = Array.from({ length: 18 }).map(() => `<span style="font-size:15px;font-weight:bold;color:#b91c1c;transform:rotate(-28deg);margin:36px;white-space:nowrap;">معاينة فقط - ${name}</span>`).join("");
+    content.style.position = "relative";
+    content.appendChild(wm);
+  }
+  function removeTechWatermark() {
+    const content = $id("printContent"); if (!content) return;
+    const wm = content.querySelector(".tech-watermark-layer"); if (wm) wm.remove();
+  }
+
+  function createToolbar() {
+    const modal = $id("printModal"); if (!modal) return;
+    const old = $id("cwpEditToolbar"); if (old) old.remove();
+    const header = modal.querySelector(".no-print"); if (!header) return;
+
+    const bar = document.createElement("div");
+    bar.id = "cwpEditToolbar";
+    bar.className = "cwp-edit-toolbar no-print";
+    bar.style.cssText = "position:sticky;top:0;z-index:80;background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12px;";
+    bar.innerHTML = `
+      <button type="button" id="btnToggleEdit" onclick="if(window.toggleReportEditMode) toggleReportEditMode()" class="bg-amber-600 text-white px-2 py-1 rounded text-xs font-bold">✏️ تشغيل التعديل</button>
+      <button type="button" onclick="if(window.cwpDeleteRow) cwpDeleteRow()" class="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold">🗑️ حذف/إرجاع صف</button>
+      <button type="button" onclick="if(window.toggleMergeSelectMode) toggleMergeSelectMode()" class="bg-sky-600 text-white px-2 py-1 rounded text-xs font-bold">تحديد للدمج</button>
+      <button type="button" onclick="if(window.mergeSelectedCells) mergeSelectedCells()" class="bg-indigo-600 text-white px-2 py-1 rounded text-xs font-bold">🔀 دمج</button>
+      <button type="button" onclick="if(window.unmergeSelectedCell) unmergeSelectedCell()" class="bg-purple-600 text-white px-2 py-1 rounded text-xs font-bold">فك الدمج</button>
+      <button type="button" onclick="if(window.cwpAlign) cwpAlign('right')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">يمين</button>
+      <button type="button" onclick="if(window.cwpAlign) cwpAlign('center')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">وسط</button>
+      <button type="button" onclick="if(window.cwpAlign) cwpAlign('left')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">يسار</button>
+      <button type="button" onclick="if(window.cwpDir) cwpDir('rtl')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">RTL</button>
+      <button type="button" onclick="if(window.cwpDir) cwpDir('ltr')" class="bg-slate-600 text-white px-2 py-1 rounded text-xs">LTR</button>
+      <button type="button" onclick="if(window.cwpFont) cwpFont(1)" class="bg-cyan-600 text-white px-2 py-1 rounded text-xs font-bold">A+</button>
+      <button type="button" onclick="if(window.cwpFont) cwpFont(-1)" class="bg-cyan-600 text-white px-2 py-1 rounded text-xs font-bold">A-</button>
+      <button type="button" onclick="if(window.undoReportEdit) undoReportEdit()" class="bg-rose-600 text-white px-2 py-1 rounded text-xs font-bold">تراجع</button>
+      <button type="button" onclick="if(window.redoReportEdit) redoReportEdit()" class="bg-teal-600 text-white px-2 py-1 rounded text-xs font-bold">إعادة</button>
+      <button type="button" onclick="if(window.saveEditedReport) saveEditedReport()" class="bg-emerald-600 text-white px-2 py-1 rounded text-xs font-bold">💾 حفظ القالب لكل التصاريح</button>
+      <button type="button" onclick="if(window.restoreOriginalReport) restoreOriginalReport()" class="bg-slate-500 text-white px-2 py-1 rounded text-xs font-bold">↩️ حذف القالب</button>
+      <button type="button" id="btnHideTools" onclick="window.toggleToolsVisibility(false)" class="bg-black text-white px-2 py-1 rounded text-xs font-bold">👁 إخفاء الأدوات</button>
+    `;
+    header.parentElement.insertBefore(bar, header.nextSibling);
+    if (!$id("cwpShowToolsFloat")) {
+      const fl = document.createElement("button");
+      fl.id = "cwpShowToolsFloat";
+      fl.type = "button";
+      fl.textContent = "👁 إظهار الأدوات";
+      fl.className = "fixed bottom-3 left-3 z-[100000] bg-black text-white px-3 py-2 rounded-full text-xs font-bold shadow hidden";
+      fl.onclick = () => window.toggleToolsVisibility(true);
+      document.body.appendChild(fl);
+    }
+  }
+
+  window.toggleToolsVisibility = function (show) {
+    const modal = $id("printModal"); if (!modal) return;
+    const bar = $id("cwpEditToolbar");
+    const header = modal.querySelector(".no-print");
+    const fl = $id("cwpShowToolsFloat");
+    if (show) {
+      if (bar) bar.classList.remove("hidden");
+      if (header) header.classList.remove("hidden");
+      if (fl) fl.classList.add("hidden");
+    } else {
+      if (bar) bar.classList.add("hidden");
+      if (header) header.classList.add("hidden");
+      if (fl) fl.classList.remove("hidden");
+    }
+  };
+
+  window.openPrintView = function (pid) {
+    if (!currentUser) return;
+    window.currentPermitId = pid;
+    const modal = $id("printModal"), content = $id("printContent");
+    if (!modal || !content) return;
+    content.innerHTML = typeof buildReport === "function" ? buildReport(pid) : "";
+    const tech = isTech(currentUser);
+    modal.classList.toggle("tech-preview-mode", tech);
+
+    const header = modal.querySelector(".no-print");
+    if (header) {
+      header.querySelectorAll("button").forEach(btn => {
+        const t = (btn.textContent || "");
+        if (tech) {
+          btn.style.display = t.includes("إغلاق") ? "inline-block" : "none";
+        } else {
+          btn.style.display = "inline-block";
+          if (t.includes("PDF") || t.includes("Word") || t.includes("طباعة")) btn.style.display = can("download") || isMgr(currentUser) ? "inline-block" : "none";
+          if (t.includes("تنسيق")) btn.style.display = can("edit") || isMgr(currentUser) ? "inline-block" : "none";
+        }
+      });
+    }
+    modal.classList.remove("hidden"); modal.classList.add("flex"); modal.style.display = "flex";
+    const fl = $id("cwpShowToolsFloat"); if (fl) fl.classList.add("hidden");
+
+    setTimeout(async () => {
+      try { if (typeof window.applyGlobalOverrides === "function") await window.applyGlobalOverrides(); } catch (e) {}
+      document.querySelectorAll('#reportDoc img[src="logo.png"]').forEach(img => {
+        img.style.setProperty("height", "42px", "important");
+        img.style.setProperty("max-height", "none", "important");
+      });
+      const oldBar = $id("cwpEditToolbar"); if (oldBar) oldBar.remove();
+      if (tech) {
+        removeTechWatermark(); techWatermark();
+      } else {
+        removeTechWatermark();
+        if (isMgr(currentUser) || can("edit")) createToolbar();
+      }
+    }, 180);
+    logAction("OPEN_PERMIT", "permit#" + pid);
+  };
+
+  // ===== 6) إدارة المستخدمين: تعديل + باسورد + صلاحيات =====
+  function ensureUserExtras() {
+    const modal = $id("usersModal"); if (!modal) return;
+    const box = modal.querySelector(".bg-white"); if (!box) return;
+    if ($id("userPermsBox")) return;
+
+    const passTools = document.createElement("div");
+    passTools.id = "userPassTools";
+    passTools.className = "flex flex-wrap gap-2 items-center text-xs mt-1";
+    passTools.innerHTML = `
+      <button type="button" onclick="window.genPassForForm()" class="bg-indigo-600 text-white px-2 py-1 rounded font-bold">🎲 توليد كلمة مرور</button>
+      <button type="button" onclick="window.togglePassVis()" class="bg-slate-600 text-white px-2 py-1 rounded font-bold">👁 إظهار/إخفاء</button>
+      <span class="text-slate-500">اكتب الباسورد يدويًا أو ولّده، وتقدر تغيّره عند التعديل.</span>
+    `;
+    const grid = $id("uNameAr").closest(".grid");
+    grid.parentElement.insertBefore(passTools, grid.nextSibling);
+
+    const perms = document.createElement("div");
+    perms.id = "userPermsBox";
+    perms.className = "mt-2 border rounded p-2 grid grid-cols-2 md:grid-cols-3 gap-2 text-xs bg-slate-50";
+    perms.innerHTML = `
+      <div class="col-span-full font-bold text-slate-700">صلاحيات المستخدم:</div>
+      ${[
+        ["view","معاينة التصاريح"],
+        ["edit","تعديل/إدارة التصاريح"],
+        ["add_workers","إضافة/تعديل الفنيين في التصريح"],
+        ["download","تنزيل PDF/Word"],
+        ["add_employees","إضافة موظفين"],
+        ["edit_employees","تعديل/حذف موظفين"],
+        ["view_passwords","رؤية كلمات المرور"],
+        ["edit_passwords","تعديل كلمات المرور"],
+        ["view_audit","رؤية سجل العمليات"],
+        ["edit_audit","تعديل/حذف سجل العمليات"]
+      ].map(([k,l]) => `<label class="flex items-center gap-1"><input type="checkbox" id="perm_${k}"> ${l}</label>`).join("")}
+    `;
+    passTools.parentElement.insertBefore(perms, passTools.nextSibling);
+  }
+
+  window.genPassForForm = function () {
+    const p = $id("uPass"); if (!p) return;
+    p.value = genPassword();
+    p.type = "text";
+  };
+  window.togglePassVis = function () {
+    const p = $id("uPass"); if (!p) return;
+    p.type = p.type === "password" ? "text" : "password";
+  };
+
+  const _openUsers = window.openUsersModal;
+  window.openUsersModal = function () {
+    if (!(can("add_employees") || can("edit_employees") || can("view_passwords") || isMgr(currentUser))) {
+      alert("غير مسموح"); return;
+    }
+    if (typeof _openUsers === "function") _openUsers.apply(this, arguments);
+    ensureUserExtras();
+  };
+
+  window.editUser = function (id) {
+    if (!(can("edit_employees") || isMgr(currentUser))) { alert("غير مسموح"); return; }
+    const u = profilesList.find(x => Number(x.id) === Number(id)); if (!u) return;
+    window.editingUserId = Number(id);
+    $id("uNameAr").value = u.full_name_ar || "";
+    $id("uNameEn").value = u.full_name_en || "";
+    $id("uUser").value = u.username || "";
+    $id("uPass").value = (can("view_passwords") || can("edit_passwords") || isMgr(currentUser)) ? (u.password || "") : "";
+    $id("uRole").value = u.role || "technician";
+    $id("uTeam").value = u.team || "mechanical";
+    if ($id("uArea")) $id("uArea").value = u.work_area || "interior";
+    $id("uBarcode").value = u.barcode_id || "";
+    const perms = Object.keys(u.permissions || {}).length ? u.permissions : permsOf(u);
+    ALL_KEYS.forEach(k => { const cb = $id("perm_" + k); if (cb) cb.checked = !!perms[k]; });
+    $id("uNameAr").scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  window.saveUser = async function () {
+    if (!(can("add_employees") || can("edit_employees") || isMgr(currentUser))) { alert("غير مسموح"); return; }
+    try {
+      const full_name_ar = $id("uNameAr").value.trim(), full_name_en = $id("uNameEn").value.trim();
+      const username = $id("uUser").value.trim() || ("u" + Date.now().toString().slice(-6));
+      const passwordInput = $id("uPass").value.trim();
+      const role = $id("uRole").value, team = $id("uTeam").value;
+      const work_area = LOC_TEAMS.includes(team) ? team : "";
+      const barcode_id = $id("uBarcode").value.trim() || genBarcode();
+      const full_name = full_name_ar || full_name_en;
+      if (!full_name) { alert("اكتب الاسم"); return; }
+
+      const permissions = {};
+      ALL_KEYS.forEach(k => { const cb = $id("perm_" + k); if (cb && cb.checked) permissions[k] = 1; });
+
+      if (window.editingUserId) {
+        const old = profilesList.find(x => Number(x.id) === Number(window.editingUserId));
+        const payload = { full_name, full_name_ar, full_name_en, username, role, team, work_area, barcode_id, permissions, is_active: true };
+        if (passwordInput) payload.password = passwordInput;
+        if (!old || !old.qr_token) payload.qr_token = "QR" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+        const { error } = await db.from("profiles").update(payload).eq("id", window.editingUserId);
+        if (error) throw error;
+        logAction("EDIT_USER", username + " (" + role + ")");
+        window.editingUserId = null;
+      } else {
+        const pw = passwordInput || genPassword();
+        const payload = { full_name, full_name_ar, full_name_en, username, password: pw, role, team, work_area, barcode_id, permissions, is_active: true, generated_password: pw, qr_token: "QR" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36) };
+        const { error } = await db.from("profiles").upsert([payload], { onConflict: "username" });
+        if (error) throw error;
+        logAction("ADD_USER", username + " (" + role + ")");
+      }
+      $id("uNameAr").value = ""; $id("uNameEn").value = ""; $id("uUser").value = ""; $id("uPass").value = ""; $id("uBarcode").value = "";
+      await refreshData(); renderUsersTable();
+    } catch (e) { alert("خطأ في الحفظ: " + e.message); }
+  };
+
+  window.renderUsersTable = function () {
+    const box = $id("usersTable"); if (!box) return;
+    box.innerHTML = "";
+    const showPass = can("view_passwords") || isMgr(currentUser);
+    profilesList.forEach(u => {
+      const perms = permsOf(u);
+      const permCount = ALL_KEYS.filter(k => perms[k]).length;
+      const passCell = showPass ? (u.password || "") : "••••••";
+      const canEditEmp = can("edit_employees") || isMgr(currentUser);
+      box.innerHTML += `<tr class="border-b text-xs ${u.is_active === false ? 'opacity-50' : ''}">
+        <td class="p-1">${u.full_name_ar || u.full_name}</td>
+        <td class="p-1">${u.full_name_en || ""}</td>
+        <td class="p-1">${u.username}</td>
+        <td class="p-1 font-mono">${passCell}</td>
+        <td class="p-1">${ROLE_ABBR[u.role] || u.role}</td>
+        <td class="p-1">${TEAM_NAMES[u.team] || u.team}</td>
+        <td class="p-1" title="${ALL_KEYS.filter(k => perms[k]).join(', ')}">${permCount} صلاحية</td>
+        <td class="p-1">${u.barcode_id || "-"}</td>
+        <td class="p-1 flex gap-1">
+          ${canEditEmp ? `<button type="button" onclick="editUser(${u.id})" class="bg-amber-500 text-white px-2 py-1 rounded text-xs font-bold">✏️ تعديل</button>` : ""}
+          <button type="button" onclick="showQRUser(${u.id})" class="bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs font-bold">QR</button>
+          ${canEditEmp ? `<button type="button" onclick="delUser(${u.id})" class="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold">🗑️ حذف</button>` : ""}
+        </td>
+      </tr>`;
+    });
+  };
+
+  const _delUser = window.delUser;
+  window.delUser = async function (id) {
+    if (!(can("edit_employees") || isMgr(currentUser))) { alert("غير مسموح"); return; }
+    if (typeof _delUser === "function") {
+      const p = profilesList.find(x => Number(x.id) === Number(id));
+      await _delUser.apply(this, arguments);
+      logAction("DELETE_USER", p ? p.username : ("id " + id));
+    }
+  };
+
+  // ===== 7) QR: دخول مباشر بتوكن + عرض اللينك =====
+  async function ensureQrToken(u) {
+    if (u.qr_token) return u.qr_token;
+    const token = "QR" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    await db.from("profiles").update({ qr_token: token }).eq("id", u.id);
+    u.qr_token = token;
+    return token;
+  }
+  function showQRlink(link) {
+    const box = $id("qrBox"); if (!box) return;
+    box.innerHTML = "";
+    new QRCode(box, { text: link, width: 220, height: 220 });
+    let info = $id("qrLinkInfo");
+    if (!info) {
+      const m = $id("qrModal"); if (!m) return;
+      info = document.createElement("div");
+      info.id = "qrLinkInfo";
+      info.className = "text-xs break-all text-slate-600 mt-2 max-w-xs mx-auto";
+      m.querySelector("div").appendChild(info);
+    }
+    info.textContent = link;
+    safeShow("qrModal", true);
+  }
+  window.showQRUser = async function (id) {
+    const u = profilesList.find(x => Number(x.id) === Number(id)); if (!u) return;
+    const token = await ensureQrToken(u);
+    showQRlink(location.origin + location.pathname + "?qr=" + encodeURIComponent(token));
+  };
+  window.showQR = function (t) {
+    if (t === "PUBLIC_LINK") { showQRlink(location.origin + location.pathname); return; }
+    const u = profilesList.find(x => x.barcode_id === t || x.username === t || String(x.id) === String(t));
+    if (u) { window.showQRUser(u.id); return; }
+    showQRlink(location.origin + location.pathname + "?user=" + encodeURIComponent(t));
+  };
+
+  // ===== 8) سجل العمليات (عرض/تعديل/حذف) =====
+  function ensureAuditModal() {
+    if ($id("auditModal")) return;
+    const modal = document.createElement("div");
+    modal.id = "auditModal";
+    modal.className = "fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-[60] overflow-y-auto";
+    modal.innerHTML = `<div class="bg-white rounded-xl p-5 w-full max-w-5xl space-y-3 my-6 text-xs">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-lg text-slate-700">سجل العمليات</h3>
+        <button type="button" onclick="safeShow('auditModal', false)" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button>
+      </div>
+      <div class="overflow-x-auto max-h-[70vh] border rounded">
+        <table class="w-full text-xs">
+          <thead class="bg-slate-100"><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th><th>إجراءات</th></tr></thead>
+          <tbody id="auditTable"></tbody>
+        </table>
+      </div>
+    </div>`;
+    document.body.appendChild(modal);
+  }
+
+  window.openAuditModal = async function () {
+    if (!can("view_audit") && !isMgr(currentUser)) { alert("غير مسموح"); return; }
+    ensureAuditModal();
+    const { data } = await db.from("audit_log").select("*").order("created_at", { ascending: false }).limit(400);
+    const box = $id("auditTable"); box.innerHTML = "";
+    (data || []).forEach(row => {
+      const time = row.created_at ? new Date(row.created_at).toLocaleString("en-GB") : "";
+      const canEditAudit = can("edit_audit") || isMgr(currentUser);
+      box.innerHTML += `<tr class="border-b">
+        <td class="p-1" dir="ltr">${time}</td>
+        <td class="p-1">${row.user_name || ""}</td>
+        <td class="p-1">${row.action || ""}</td>
+        <td class="p-1">${row.details || ""}</td>
+        <td class="p-1 flex gap-1">
+          ${canEditAudit ? `<button type="button" onclick="editAudit(${row.id})" class="bg-amber-500 text-white px-2 py-0.5 rounded">✏️</button>
+          <button type="button" onclick="deleteAudit(${row.id})" class="bg-red-600 text-white px-2 py-0.5 rounded">🗑️</button>` : ""}
+        </td>
+      </tr>`;
+    });
+    safeShow("auditModal", true);
+  };
+
+  window.editAudit = async function (id) {
+    if (!(can("edit_audit") || isMgr(currentUser))) { alert("غير مسموح"); return; }
+    const { data: rows } = await db.from("audit_log").select("*").eq("id", id);
+    const row = (rows || [])[0]; if (!row) return;
+    const details = prompt("تعديل التفاصيل:", row.details || ""); if (details === null) return;
+    const action = prompt("تعديل العملية:", row.action || ""); if (action === null) return;
+    await db.from("audit_log").update({ action, details }).eq("id", id);
+    await openAuditModal();
+  };
+  window.deleteAudit = async function (id) {
+    if (!(can("edit_audit") || isMgr(currentUser))) { alert("غير مسموح"); return; }
+    if (!confirm("حذف هذا السجل؟")) return;
+    await db.from("audit_log").delete().eq("id", id);
+    await openAuditModal();
+  };
+
+  // ===== 9) دخول مباشر من QR =====
+  (async function () {
+    try {
+      const params = new URLSearchParams(location.search);
+      const token = params.get("qr");
+      if (!token || currentUser || typeof db === "undefined" || !db) return;
+      const { data } = await db.from("profiles").select("*").eq("qr_token", token).maybeSingle();
+      if (data && data.is_active !== false) {
+        currentUser = data;
+        localStorage.setItem("cwp_user", JSON.stringify(currentUser));
+        if (typeof initApp === "function") await initApp();
+        logAction("QR_LOGIN", data.username);
+      } else if (data) {
+        alert("هذا الحساب موقوف.");
+      }
+    } catch (e) {}
+  })();
+
+  // ===== 10) تسجيل فتح المعاينة + تطبيق الصلاحيات عند التحديث =====
+  setInterval(() => { if (currentUser) applyPermVisibility(); }, 1500);
+  if (typeof currentUser !== "undefined" && currentUser) applyPermVisibility();
+
+  // CSS مساعد
+  const css = document.createElement("style");
+  css.textContent = `
+    #reportDoc .sig img { max-height: 22px; max-width: 100%; object-fit: contain; }
+    #printModal.tech-preview-mode .no-print button { display: none !important; }
+    #printModal.tech-preview-mode .no-print button:last-child { display: inline-block !important; }
+  `;
+  document.head.appendChild(css);
+
+})();
+</script>
 </body>
 </html>
