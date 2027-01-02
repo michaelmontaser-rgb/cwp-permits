@@ -7306,5 +7306,153 @@ updateUndoRedoButtons();
 
 })();
 </script>
+<!-- تطبيق الصلاحيات بدقة: لا استثناء لأي دور، الصلاحية هي اللي تحكم -->
+<script>
+(function () {
+  function hasPerm(perm) {
+    if (!currentUser) return false;
+    const perms = currentUser.permissions || {};
+    return !!perms[perm];
+  }
+
+  // تغيير كلمة المرور: لازم صلاحية edit_passwords فقط
+  window.requestPasswordChange = async function () {
+    if (!currentUser) return;
+    const uName = (document.getElementById("uUser") && document.getElementById("uUser").value.trim()) || "";
+    const passVal = (document.getElementById("uPass") && document.getElementById("uPass").value.trim()) || "";
+    if (!uName) { alert("اكتب اسم المستخدم للموظف المطلوب أولاً."); return; }
+
+    const target = (typeof profilesList !== "undefined" ? profilesList : []).find(p => (p.username || "") === uName);
+    if (!target) { alert("اسم المستخدم غير موجود في شيت الموظفين."); return; }
+
+    const newPass = passVal || (typeof genPassword === "function" ? genPassword() : "Cwp" + Math.floor(100000 + Math.random() * 900000));
+
+    try {
+      if (hasPerm("edit_passwords")) {
+        const { error } = await db.from("profiles").update({ password: newPass, generated_password: newPass }).eq("id", target.id);
+        if (error) throw error;
+        if (typeof logAction === "function") logAction("CHANGE_PASSWORD_DIRECT", target.username);
+        alert("تم تغيير كلمة المرور فورًا: " + newPass);
+        if (typeof refreshData === "function") await refreshData();
+        if (typeof renderUsersTable === "function") renderUsersTable();
+      } else {
+        const { error } = await db.from("password_change_requests").insert([{
+          target_user_id: target.id,
+          target_username: target.username,
+          requested_new_password: newPass,
+          requested_by_id: currentUser.id,
+          requested_by_name: currentUser.full_name_ar || currentUser.full_name || currentUser.username,
+          status: "pending"
+        }]);
+        if (error) throw error;
+        if (typeof logAction === "function") logAction("REQUEST_PASSWORD_CHANGE", target.username);
+        alert("تم إرسال طلب تغيير كلمة المرور للموافقة (لا تملك صلاحية تعديل كلمات المرور).");
+      }
+    } catch (e) {
+      alert("خطأ: " + (e.message || e));
+    }
+  };
+
+  // الموافقة/الرفض على الطلبات: لازم صلاحية edit_passwords كذلك
+  function canEditPasswords() { return hasPerm("edit_passwords"); }
+
+  window.openPassRequests = async function () {
+    if (!canEditPasswords()) { alert("غير مسموح: لا تملك صلاحية تعديل كلمات المرور."); return; }
+
+    if (!document.getElementById("passReqModal")) {
+      const m = document.createElement("div");
+      m.id = "passReqModal";
+      m.className = "fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-[70] overflow-y-auto";
+      m.innerHTML = `<div class="bg-white rounded-xl p-5 w-full max-w-3xl space-y-3 my-6 text-xs">
+        <div class="flex justify-between items-center">
+          <h3 class="font-bold text-lg text-rose-700">طلبات تغيير كلمة المرور</h3>
+          <button type="button" onclick="safeShow('passReqModal', false)" class="bg-slate-300 px-3 py-1 rounded">إغلاق</button>
+        </div>
+        <div id="passReqList" class="space-y-2 max-h-[70vh] overflow-y-auto"></div>
+      </div>`;
+      document.body.appendChild(m);
+    }
+
+    const { data } = await db.from("password_change_requests").select("*").order("created_at", { ascending: false }).limit(200);
+    const box = document.getElementById("passReqList"); box.innerHTML = "";
+    const pending = (data || []).filter(r => r.status === "pending");
+    if (!pending.length) { box.innerHTML = `<div class="text-slate-500 p-3 text-center">لا توجد طلبات معلقة.</div>`; safeShow("passReqModal", true); return; }
+
+    pending.forEach(r => {
+      box.innerHTML += `<div class="border rounded p-3 flex flex-wrap justify-between items-center gap-2">
+        <div>
+          <div><b>الموظف:</b> ${r.target_username}</div>
+          <div class="text-[11px] text-slate-500">طالب التغيير: ${r.requested_by_name || ""} — ${new Date(r.created_at).toLocaleString("en-GB")}</div>
+          <div class="text-[11px] text-emerald-700">الباسورد الجديد المقترح: <b>${r.requested_new_password || ""}</b></div>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" onclick="window.approvePassReq(${r.id})" class="bg-emerald-600 text-white px-3 py-1 rounded font-bold">موافقة</button>
+          <button type="button" onclick="window.rejectPassReq(${r.id})" class="bg-red-600 text-white px-3 py-1 rounded font-bold">رفض</button>
+        </div>
+      </div>`;
+    });
+    safeShow("passReqModal", true);
+  };
+
+  window.approvePassReq = async function (id) {
+    if (!canEditPasswords()) { alert("غير مسموح: لا تملك صلاحية تعديل كلمات المرور."); return; }
+    const { data } = await db.from("password_change_requests").select("*").eq("id", id).limit(1);
+    const req = data && data[0]; if (!req) return;
+    const { error } = await db.from("profiles").update({ password: req.requested_new_password, generated_password: req.requested_new_password }).eq("id", req.target_user_id);
+    if (error) { alert("خطأ: " + error.message); return; }
+    await db.from("password_change_requests").update({ status: "approved", reviewed_by_name: currentUser.full_name_ar || currentUser.full_name || currentUser.username, reviewed_at: new Date().toISOString() }).eq("id", id);
+    if (typeof logAction === "function") logAction("APPROVE_PASSWORD_CHANGE", req.target_username);
+    alert("تم تطبيق كلمة المرور الجديدة: " + req.requested_new_password);
+    window.openPassRequests();
+  };
+
+  window.rejectPassReq = async function (id) {
+    if (!canEditPasswords()) { alert("غير مسموح: لا تملك صلاحية تعديل كلمات المرور."); return; }
+    await db.from("password_change_requests").update({ status: "rejected", reviewed_by_name: currentUser.full_name_ar || currentUser.full_name || currentUser.username, reviewed_at: new Date().toISOString() }).eq("id", id);
+    window.openPassRequests();
+  };
+
+  // إظهار زر طلبات الباسورد فقط لمن يملك صلاحية edit_passwords
+  function ensureRequestsButton() {
+    const show = hasPerm("edit_passwords");
+    const headerBox = document.querySelector("#appScreen header .flex.flex-wrap.gap-1\\.5");
+    if (!headerBox) return;
+    let btn = document.getElementById("btnPassRequests");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.id = "btnPassRequests";
+      btn.type = "button";
+      btn.className = "bg-rose-600 px-3 py-1.5 rounded";
+      btn.textContent = "طلبات الباسورد";
+      btn.onclick = window.openPassRequests;
+      headerBox.appendChild(btn);
+    }
+    btn.classList.toggle("hidden", !show);
+  }
+  setInterval(ensureRequestsButton, 1200);
+
+  // إظهار زر طلب تغيير كلمة المرور في شاشة المستخدمين لأي شخص عنده edit_employees أو add_employees
+  function ensureRequestBtn() {
+    const btnRow = document.querySelector("#usersModal .flex.flex-wrap.gap-2");
+    if (!btnRow) return;
+    const canRequest = hasPerm("add_employees") || hasPerm("edit_employees") || hasPerm("edit_passwords");
+    const oldBtn = document.getElementById("btnRequestPassChange");
+    if (oldBtn) {
+      oldBtn.style.display = canRequest ? "inline-block" : "none";
+      return;
+    }
+    const btn = document.createElement("button");
+    btn.id = "btnRequestPassChange";
+    btn.type = "button";
+    btn.className = "bg-amber-600 text-white px-4 py-2 rounded font-bold";
+    btn.textContent = "🔐 طلب تغيير كلمة المرور";
+    btn.onclick = window.requestPasswordChange;
+    btn.style.display = canRequest ? "inline-block" : "none";
+    btnRow.appendChild(btn);
+  }
+  setInterval(ensureRequestBtn, 1200);
+
+})();
+</script>
 </body>
 </html>
