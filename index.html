@@ -7141,7 +7141,7 @@ updateUndoRedoButtons();
 
         if (typeof logAction === "function") logAction("REQUEST_EDIT_EMPLOYEE", target.username);
         alert("تم إرسال طلب تعديل بيانات الموظف لمهندس السلامة / الأدمن للموافقة.");
-      } catch (e) { alert("خطأ في إرسال الطلب: " + e.message); }
+      } try (e) { alert("خطأ في إرسال الطلب: " + e.message); }
       return;
     }
 
